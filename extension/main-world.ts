@@ -4,6 +4,7 @@ import {SCREEN_GUIDE_LINES,renderChip,renderGuide,renderInk} from '../src/ink/re
 import {StyleGestures,nextIn} from '../src/ink/style';
 import {SwipeDetector} from '../src/ink/swipe';
 import {SlideView} from '../src/ink/zoom';
+import {TELEPORT_LEAVE_MS,TELEPORT_MS,TeleportTrigger,maskCentre,maskTop,teleportLook,teleportPose,type TeleportLook} from '../src/ink/teleport';
 import {drawSlide} from './slides';
 import {Pill,Share} from './share';
 import {mixer} from './mix';
@@ -13,7 +14,7 @@ const FRAME_W=320,SEND_MS=50,STALL_MS=3000;
 const testing=location.hostname==='localhost';
 const board=new InkBoard(),ctl=new InkController(board),gestures=new GestureTracker(),style=new StyleGestures(),swipe=new SwipeDetector(),view=new SlideView();
 let config:InkConfig=DEFAULT_CONFIG,clearSeen:number|null=null,synthetic=false,noComposite=false;
-interface Pipe {tmp?:HTMLCanvasElement;video:HTMLVideoElement;canvas:HTMLCanvasElement;ctx:CanvasRenderingContext2D;src:MediaStreamTrack;out:MediaStreamTrack;timer:number;dead:boolean}
+interface Pipe {tmp?:HTMLCanvasElement;plate?:HTMLCanvasElement;fill?:HTMLCanvasElement[];plateTmp?:HTMLCanvasElement;frames:number;video:HTMLVideoElement;canvas:HTMLCanvasElement;ctx:CanvasRenderingContext2D;src:MediaStreamTrack;out:MediaStreamTrack;timer:number;dead:boolean}
 const pipes=new Set<Pipe>();
 const toContent=(msg:object)=>window.postMessage({ns:NS,...msg},location.origin);
 
@@ -52,8 +53,8 @@ window.addEventListener('message',e=>{
   link.inflight=0;const now=performance.now();link.lastResult=now;link.ms=link.ms*.8+d.ms*.2;
   if(now-link.window>=1000){link.fps=link.sent*1000/(now-link.window);link.sent=0;link.window=now;publish();}
   if(typeof d.segMs==='number'&&d.segMs>0)seg.ms=seg.ms*.8+d.segMs*.2;
-  if(d.mask&&!synthetic&&effective()!=='off'){seg.state='ok';setMask(new Uint8Array(d.mask),d.mw,d.mh);}
-  if(!synthetic)onLandmarks(d.landmarks??[],d.worldLandmarks??[],d.handedness??[]);
+  if(d.mask&&!synthetic&&needMask()){seg.state='ok';setMask(new Uint8Array(d.mask),d.mw,d.mh);}
+  if(!synthetic)handle(d.landmarks??[],d.worldLandmarks??[],d.handedness??[]);
  }
  else if(d.t==='seg-error'){segFailed();}
 });
@@ -75,9 +76,9 @@ function setPresenter(next:Presenter,instant=false){
  const target=next==='in'?1:0;if(pres.to===target&&!instant)return;
  const now=performance.now();pres.from=instant?target:presenterAmount(now);pres.to=target;pres.at=now;
 }
-function togglePresenter(){
+function togglePresenter(instant=false){
  const presenter:Presenter=pres.to===1?'out':'in';
- config={...config,presenter};setPresenter(presenter);mixer.configure(config.videoVolume,config.duck,presenter==='in',config.hear);patchConfig({presenter});syncShare();
+ config={...config,presenter};setPresenter(presenter,instant);mixer.configure(config.videoVolume,config.duck,presenter==='in',config.hear);patchConfig({presenter});syncShare();
 }
 let openSince:number|null=null,openFired=false;
 function palm(frame:InkFrame,now:number){
@@ -100,15 +101,41 @@ function step(frame:InkFrame){
   else{let background=nextIn(share.live?BACKGROUNDS:BACKGROUNDS.filter(b=>b!=='screen'),config.background);if(seg.state==='failed'&&background!=='screen')background='off';setBackground(background);chip={at:now,pos,text:BACKGROUND_LABELS[background]};patchConfig({background});}
  }
 }
-function onLandmarks(landmarks:any[],world:any[],handedness:(string|null)[]){
- if(!config.ink)return;
- step(gestures.update(landmarks,performance.now(),world,handedness,aspect));publish();
+/** Two fingers held to the forehead: the presenter vanishes from the frame, or comes back. Over a shared screen it pops the presenter out or in. */
+const tele={gone:false,at:-Infinity,screen:false,leave:0},trigger=new TeleportTrigger();
+const needMask=()=>effective()!=='off'||config.teleport;
+const teleporting=(now:number)=>!tele.screen&&(tele.gone||now-tele.at<TELEPORT_MS);
+function teleport(now:number){
+ tele.at=now;clearTimeout(tele.leave);
+ if(config.background==='screen'&&share.live){tele.screen=true;togglePresenter(true);tele.gone=false;if(config.presenter==='out')scheduleLeave();return;}
+ tele.screen=false;tele.gone=!tele.gone;if(tele.gone)scheduleLeave();
+}
+function scheduleLeave(){
+ if(!config.teleportLeave)return;
+ tele.leave=window.setTimeout(()=>{
+  const button=[...document.querySelectorAll<HTMLElement>('button,[role="button"]')].find(b=>/^leave call$/i.test(b.getAttribute('aria-label')?.trim()??''));
+  button?.click();
+ },TELEPORT_LEAVE_MS);
+}
+function resetTeleport(){tele.gone=false;tele.at=-Infinity;tele.screen=false;clearTimeout(tele.leave);trigger.reset();}
+function headTop(){return maskImage&&maskCanvas?maskTop(maskImage.data,maskCanvas.width,maskCanvas.height):null;}
+function handle(landmarks:any[],world:any[],handedness:(string|null)[]){
+ if(!config.ink&&!config.teleport)return;
+ const now=performance.now();let frame:InkFrame=gestures.update(landmarks,now,world,handedness,aspect);
+ if(config.teleport){
+  const top=headTop(),signing=frame.hands.filter(h=>teleportPose(h.landmarks,top,aspect));
+  if(trigger.update(signing.length>0,now))teleport(now);
+  // The sign looks like the colour-change pose, so a signing hand takes no part in ink.
+  if(signing.length)frame={...frame,hands:frame.hands.filter(h=>!signing.includes(h))};
+ }
+ if(config.ink)step(frame);
+ publish();
 }
 const patchConfig=(patch:Partial<InkConfig>)=>toContent({t:'patch',patch});
 let chip:{at:number;pos:{x:number;y:number};colour?:string;text?:string}|null=null;
 const seg={state:'idle' as SegState,ms:0,count:0};
 let maskCanvas:HTMLCanvasElement|null=null,maskPrev:Float32Array|null=null,maskImage:ImageData|null=null;
-function setBackground(background:Background){remember(background);config={...config,background};if(effective()==='off')clearMask();syncShare();}
+function setBackground(background:Background){remember(background);config={...config,background};if(!needMask())clearMask();syncShare();}
 function remember(next:Background){if(next==='screen'&&config.background!=='screen')prevBackground=config.background;if(next!==config.background)view.reset(performance.now());}
 function clearMask(){maskCanvas=null;maskPrev=null;maskImage=null;}
 function segFailed(){seg.state='failed';clearMask();if(config.background==='screen'){prevBackground='off';syncShare();}else if(config.background!=='off'){setBackground('off');patchConfig({background:'off'});}publish();}
@@ -133,7 +160,8 @@ function applyConfig(next:InkConfig){
  ctl.options.flipX=!config.lightboard;
  setPresenter(config.presenter,!configSeen);configSeen=true;
  mixer.configure(config.videoVolume,config.duck,config.presenter==='in',config.hear);
- if(effective()==='off')clearMask();else if(seg.state==='failed'&&config.background!=='screen'){config.background='off';patchConfig({background:'off'});}
+ if(!config.teleport)resetTeleport();
+ if(!needMask())clearMask();else if(seg.state==='failed'&&config.background!=='screen'){config.background='off';patchConfig({background:'off'});}
  if(config.background!=='screen'&&share.track)share.stop(false);
  syncShare();
  if(was!==config.lightboard){ctl.reset(now);gestures.reset();board.clear();}
@@ -150,8 +178,9 @@ function drawFrame(p:Pipe){
  if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight;}
  const w=canvas.width,h=canvas.height,now=performance.now();
  const bg=effective();
+ if(maskCanvas&&!noComposite&&config.teleport&&p.frames++%3===0)updatePlate(p,w,h);
  if(bg==='screen')screenFrame(p,w,h);
- else if(bg!=='off'&&maskCanvas&&!noComposite)composite(p,w,h);
+ else if(maskCanvas&&!noComposite&&(bg!=='off'||teleporting(now)))composite(p,w,h);
  else camera(ctx,video,w,h);
  if(!config.ink)return;
  board.prune(now);
@@ -164,8 +193,10 @@ function camera(c:CanvasRenderingContext2D,source:CanvasImageSource,w:number,h:n
  c.save();if(config.lightboard){c.translate(w,0);c.scale(-1,1);}
  c.drawImage(source,-w*inset,-h*inset,w*(1+2*inset),h*(1+2*inset));c.restore();
 }
-function backdrop(c:CanvasRenderingContext2D,video:HTMLVideoElement,w:number,h:number,now:number){
- if(effective()==='blur'){c.filter='blur(14px)';camera(c,video,w,h,.04);c.filter='none';return;}
+function backdrop(p:Pipe,w:number,h:number,now:number){
+ const c=p.ctx,bg=effective(),empty=teleporting(now);
+ if(bg==='off'||(bg==='blur'&&empty)){emptyRoom(p,w,h,bg==='blur');return;}
+ if(bg==='blur'){c.filter='blur(14px)';camera(c,p.video,w,h,.04);c.filter='none';return;}
  const v=view.current(now);c.save();c.translate(w/2+v.x*w,h/2+v.y*h);c.scale(v.zoom,v.zoom);c.translate(-w/2,-h/2);
  drawSlide(c,w,h,config.slide);c.restore();
 }
@@ -178,8 +209,54 @@ function person(p:Pipe,w:number,h:number){
  return p.tmp;
 }
 function composite(p:Pipe,w:number,h:number){
- backdrop(p.ctx,p.video,w,h,performance.now());
- p.ctx.drawImage(person(p,w,h),0,0);
+ const now=performance.now();backdrop(p,w,h,now);
+ if(!teleporting(now)){p.ctx.drawImage(person(p,w,h),0,0);return;}
+ drawLook(p.ctx,person(p,w,h),{x:0,y:0,w,h},look(now));
+}
+const canvasFor=(c:HTMLCanvasElement|undefined,w:number,h:number)=>{if(c&&c.width===w&&c.height===h)return c;const n=document.createElement('canvas');n.width=w;n.height=h;return n;};
+/** The room behind the presenter, built up from every frame where they are not standing. */
+function updatePlate(p:Pipe,w:number,h:number){
+ const fresh=!p.plate||p.plate.width!==w||p.plate.height!==h;p.plate=canvasFor(p.plate,w,h);p.plateTmp=canvasFor(p.plateTmp,w,h);
+ if(fresh)p.plate.getContext('2d')!.clearRect(0,0,w,h);
+ const t=p.plateTmp.getContext('2d')!;
+ t.globalCompositeOperation='source-over';t.clearRect(0,0,w,h);camera(t,p.video,w,h);
+ // The person mask is stretched past the frame edges and stamped at small offsets all round, so the cut-out grows past the outline and no halo lands in the room.
+ const d=Math.round(w*.02);t.globalCompositeOperation='destination-out';t.filter='blur(4px)';
+ for(const dx of [-d,0,d])for(const dy of [-d,0,d]){t.save();t.translate(dx,dy);camera(t,maskCanvas!,w,h,.04);t.restore();}
+ t.filter='none';t.globalCompositeOperation='source-over';
+ p.plate.getContext('2d')!.drawImage(p.plateTmp,0,0);
+ buildFill(p);
+}
+/** The room halved again and again; each halving averages only the pixels seen so far, and the smallest is made solid, so stretching the levels back up fills every gap with nearby room colour. */
+function buildFill(p:Pipe){
+ const levels=p.fill??=[];let src:HTMLCanvasElement=p.plate!,i=0;
+ while(src.width>8){
+  const w=Math.max(1,src.width>>1),h=Math.max(1,src.height>>1),c=levels[i]=canvasFor(levels[i],w,h),t=c.getContext('2d',{willReadFrequently:true})!;
+  t.clearRect(0,0,w,h);t.imageSmoothingEnabled=true;t.drawImage(src,0,0,w,h);src=c;i++;
+ }
+ levels.length=i;if(!i)return;
+ const last=levels[i-1],t=last.getContext('2d',{willReadFrequently:true})!,img=t.getImageData(0,0,last.width,last.height),d=img.data;
+ let r=0,g=0,b=0,n=0;for(let k=0;k<d.length;k+=4)if(d[k+3]>0){r+=d[k];g+=d[k+1];b+=d[k+2];n++;}
+ for(let k=0;k<d.length;k+=4){if(d[k+3]>0)d[k+3]=255;else if(n){d[k]=r/n;d[k+1]=g/n;d[k+2]=b/n;d[k+3]=255;}}
+ t.putImageData(img,0,0);
+}
+function emptyRoom(p:Pipe,w:number,h:number,blurred:boolean){
+ const c=p.ctx;c.fillStyle='#1b1e24';c.fillRect(0,0,w,h);
+ if(!p.plate){c.filter='blur(24px) brightness(.6)';camera(c,p.video,w,h,.04);c.filter='none';return;}
+ c.imageSmoothingEnabled=true;
+ for(const level of [...(p.fill??[])].reverse())c.drawImage(level,0,0,w,h);
+ c.filter='blur(24px)';c.drawImage(p.plate,0,0);c.filter=blurred?'blur(14px)':'none';c.drawImage(p.plate,0,0);c.filter='none';
+}
+function look(now:number):TeleportLook{return teleportLook((now-tele.at)/TELEPORT_MS,tele.screen?config.presenter==='out':tele.gone,reducedMotion());}
+/** The person squeezed toward their own middle, with a bright streak while they go. */
+function drawLook(c:CanvasRenderingContext2D,img:CanvasImageSource,r:{x:number;y:number;w:number;h:number},l:TeleportLook){
+ const m=maskImage&&maskCanvas?maskCentre(maskImage.data,maskCanvas.width,maskCanvas.height):.5,cx=r.x+r.w*(config.lightboard?1-m:m),by=r.y+r.h;
+ if(l.alpha>0){c.save();c.globalAlpha=l.alpha;c.translate(cx,by);c.scale(l.scaleX,l.scaleY);c.translate(-cx,-by);c.drawImage(img,r.x,r.y,r.w,r.h);c.restore();}
+ if(l.flash>0){
+  const lw=Math.max(2,r.w*.01),g=c.createLinearGradient(cx-lw*4,0,cx+lw*4,0);
+  g.addColorStop(0,'rgba(120,200,255,0)');g.addColorStop(.5,'rgba(235,248,255,1)');g.addColorStop(1,'rgba(120,200,255,0)');
+  c.save();c.globalAlpha=l.flash;c.globalCompositeOperation='lighter';c.fillStyle=g;c.fillRect(cx-lw*4,r.y,lw*8,r.h);c.restore();
+ }
 }
 const LAYOUT_SCALE:Record<Layout,number>={corner:.42,side:.62,full:1};
 /** Where the presenter sits over the shared screen, anchored to the bottom edge. */
@@ -192,10 +269,11 @@ function fit(c:CanvasRenderingContext2D,v:HTMLVideoElement,w:number,h:number){
  c.drawImage(v,(w-dw)/2,(h-dh)/2,dw,dh);
 }
 function screenFrame(p:Pipe,w:number,h:number){
- const {ctx}=p,v=view.current(performance.now());
+ const {ctx}=p,now=performance.now(),v=view.current(now);
  ctx.fillStyle='#0d1017';ctx.fillRect(0,0,w,h);
  ctx.save();ctx.translate(w/2+v.x*w,h/2+v.y*h);ctx.scale(v.zoom,v.zoom);ctx.translate(-w/2,-h/2);fit(ctx,share.video!,w,h);ctx.restore();
- const amount=presenterAmount(performance.now());
+ if(tele.screen&&now-tele.at<TELEPORT_MS&&maskCanvas&&!noComposite){drawLook(ctx,person(p,w,h),placement(config.layout,w,h),look(now));return;}
+ const amount=presenterAmount(now);
  if(amount<.005)return;
  const k=.85+.15*amount;
  ctx.save();ctx.globalAlpha=amount;
@@ -219,24 +297,24 @@ pill.onShare=()=>{mixer.resume();share.start().catch(()=>{});};
 pill.onFile=file=>share.playFile(file);
 pill.onToggle=()=>share.toggle();
 pill.onSeek=s=>share.seek(s);
-pill.onPresenter=()=>togglePresenter();
+pill.onPresenter=()=>{tele.screen=false;togglePresenter();};
 pill.onStop=()=>share.stop();
 pill.onLayout=layout=>{config={...config,layout};patchConfig({layout});syncShare();};
 pill.onClose=()=>{share.stop(false);const background=prevBackground;setBackground(background);patchConfig({background});};
 const typing=(e:KeyboardEvent)=>{const t=e.composedPath()[0];return t instanceof HTMLElement&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));};
 window.addEventListener('keydown',e=>{
  if(e.code!=='KeyP'||!e.altKey||!e.shiftKey||e.ctrlKey||e.metaKey||e.repeat||config.background!=='screen'||!pipes.size||typing(e))return;
- e.preventDefault();e.stopPropagation();togglePresenter();
+ e.preventDefault();e.stopPropagation();tele.screen=false;togglePresenter();
 },true);
 let feeder:Pipe|null=null;
 function feed(p:Pipe){
  const now=performance.now();
- if((!config.ink&&effective()==='off')||link.state!=='ready'||synthetic||p!==feeder||!link.frame?.contentWindow||p.video.readyState<2)return;
+ if((!config.ink&&!needMask())||link.state!=='ready'||synthetic||p!==feeder||!link.frame?.contentWindow||p.video.readyState<2)return;
  if(link.inflight&&now-link.inflight<STALL_MS)return;
  if(link.inflight&&now-link.lastResult>STALL_MS){setState('failed');return;}
  if(now-link.lastSend<SEND_MS)return;
  link.lastSend=now;link.inflight=now;link.sent++;
- const segment=effective()!=='off'&&seg.state!=='failed'?(testing&&(window as any).__smInkTest?.failSegmenter?'fail':link.sent%2===0):false;aspect=p.video.videoWidth/p.video.videoHeight;
+ const segment=needMask()&&seg.state!=='failed'?(testing&&(window as any).__smInkTest?.failSegmenter?'fail':link.sent%2===0):false;aspect=p.video.videoWidth/p.video.videoHeight;
  createImageBitmap(p.video,{resizeWidth:FRAME_W,resizeHeight:Math.max(1,Math.round(FRAME_W/aspect)),resizeQuality:'low'}).then(
   bitmap=>{try{link.frame!.contentWindow!.postMessage({ns:NS,t:'frame',token:link.token,bitmap,segment},link.origin,[bitmap]);}catch{bitmap.close();link.inflight=0;}},
   ()=>{link.inflight=0;});
@@ -275,7 +353,7 @@ async function build(stream:MediaStream){
  const ctx=canvas.getContext('2d');if(!ctx)throw new Error('canvas');
  ctx.drawImage(video,0,0,canvas.width,canvas.height);
  const out=canvas.captureStream(30).getVideoTracks()[0];if(!out)throw new Error('capture');
- const p:Pipe={video,canvas,ctx,src,out,timer:0,dead:false};
+ const p:Pipe={video,canvas,ctx,src,out,timer:0,dead:false,frames:0};
  const stopOut=out.stop.bind(out),getSettings=out.getSettings.bind(out);
  out.stop=()=>{stopOut();src.stop();teardown(p);};
  out.getSettings=()=>({...getSettings(),...src.getSettings()});out.getConstraints=()=>src.getConstraints();
@@ -309,11 +387,11 @@ setInterval(()=>{if(pipes.size)publish();},1000);
 toContent({t:'need-config'});
 
 if(testing)(window as any).__smInk={
- feed:(hands:any[],handedness:(string|null)[]=[])=>{synthetic=true;if(!config.ink)return;step(gestures.update(hands,performance.now(),[],handedness,aspect));publish();},
+ feed:(hands:any[],handedness:(string|null)[]=[])=>{synthetic=true;handle(hands,[],handedness);},
  mask:(bytes:number[]|null,mw=16,mh=12)=>{synthetic=true;if(bytes){maskPrev=null;setMask(Uint8Array.from(bytes),mw,mh);}else clearMask();},
  noComposite:(on:boolean)=>{noComposite=on;},
  share:(stream:MediaStream|null)=>{if(stream)share.use(stream);else share.stop();},
  pill:()=>document.querySelector('[data-sm-ink-pill]')!==null,
  live:()=>{synthetic=false;},
- state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),pipes:pipes.size,sent:link.sent}),
+ state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent}),
 };
