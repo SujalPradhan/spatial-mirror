@@ -60,11 +60,11 @@ try{
  await big.waitForFunction(()=>window.__manyHands.crowd.open===3,null,{timeout:15000});
  const placed=await big.evaluate(()=>window.__manyHands.hands.map(h=>({name:h.name,x:h.x,alpha:h.alpha})));
  assert.ok(placed.every(h=>h.alpha===1),'three ghosts are showing');
- const xs=placed.map(h=>h.x);assert.ok(xs[0]>xs[1]&&xs[1]>xs[2],'a hand on the left of the camera is on the right of the screen, like a mirror: '+xs);
- const before=(await big.evaluate(()=>window.__manyHands.hands))[0];
+ const xs=names.map(n=>placed.find(h=>h.name===n).x);assert.ok(xs[0]>xs[1]&&xs[1]>xs[2],'a hand on the left of the camera is on the right of the screen, like a mirror: '+xs);
+ const before=(await big.evaluate(()=>window.__manyHands.hands)).find(h=>h.name===names[0]);
  await show(a,'open',.62,.7);
- await big.waitForFunction(b=>{const h=window.__manyHands.hands[0];return h.x<b.x-.2&&Math.abs(h.sx-h.x)<.05;},before,{timeout:8000});
- await show(a,'open',.3,.7);await big.waitForFunction(()=>window.__manyHands.hands[0].x>.7);
+ await big.waitForFunction(b=>{const h=window.__manyHands.hands.find(h=>h.name===b.name);return h.x<b.x-.2&&Math.abs(h.sx-h.x)<.05;},before,{timeout:8000});
+ await show(a,'open',.3,.7);await big.waitForFunction(n=>window.__manyHands.hands.find(h=>h.name===n).x>.7,names[0]);
 
  // All open: protons rain and the rotor speeds up.
  await big.waitForFunction(()=>window.__manyHands.speed>120&&window.__manyHands.drops>5,null,{timeout:15000});
