@@ -10,6 +10,7 @@ export class Mixer {
  private monitor:GainNode|null=null;
  private node:AudioNode|null=null;
  private mixes=new Set<Mix>();
+ private clips=0;
  volume=.6;duck=true;presenterIn=true;hear=false;
  private context(){
   if(!this.ctx||this.ctx.state==='closed'){
@@ -44,7 +45,17 @@ export class Mixer {
   this.release();
  }
  private release(){
-  if(this.ctx&&!this.mixes.size&&!this.node){const ctx=this.ctx;this.ctx=this.bus=this.monitor=null;void ctx.close().catch(()=>{});}
+  if(this.ctx&&!this.mixes.size&&!this.node&&!this.clips){const ctx=this.ctx;this.ctx=this.bus=this.monitor=null;void ctx.close().catch(()=>{});}
+ }
+ async decode(bytes:ArrayBuffer){
+  const ctx=this.context();
+  try{return await ctx.decodeAudioData(bytes);}finally{this.release();}
+ }
+ /** A clip at full gain straight to every call mix and the local speakers, past the background's ducking. */
+ play(buffer:AudioBuffer){
+  const ctx=this.context(),src=ctx.createBufferSource(),gain=ctx.createGain();
+  src.buffer=buffer;src.connect(gain);gain.connect(ctx.destination);for(const m of this.mixes)gain.connect(m.dest);
+  this.clips++;src.onended=()=>{src.disconnect();gain.disconnect();this.clips--;this.release();};src.start();
  }
  mix(mic:MediaStreamTrack){
   const ctx=this.context(),source=ctx.createMediaStreamSource(new MediaStream([mic])),dest=ctx.createMediaStreamDestination();
@@ -59,6 +70,6 @@ export class Mixer {
   mic.addEventListener('ended',()=>{stopOut();end();out.dispatchEvent(new Event('ended'));});
   return out;
  }
- state(){return {mixes:this.mixes.size,background:!!this.node,gain:this.bus?this.bus.gain.value:0,target:this.target,ctx:this.ctx?.state??'none'};}
+ state(){return {mixes:this.mixes.size,background:!!this.node,gain:this.bus?this.bus.gain.value:0,target:this.target,ctx:this.ctx?.state??'none',clips:this.clips};}
 }
 export const mixer=new Mixer();

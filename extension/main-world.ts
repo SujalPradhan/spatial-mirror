@@ -4,11 +4,13 @@ import {SCREEN_GUIDE_LINES,renderChip,renderGuide,renderInk} from '../src/ink/re
 import {StyleGestures,nextIn} from '../src/ink/style';
 import {SwipeDetector} from '../src/ink/swipe';
 import {SlideView} from '../src/ink/zoom';
-import {TELEPORT_LEAVE_MS,TELEPORT_MS,TeleportTrigger,maskCentre,maskTop,teleportLook,teleportPose,type TeleportLook} from '../src/ink/teleport';
+import {TELEPORT_LEAVE_MS,TELEPORT_MS,TeleportTrigger,maskCentre,maskTop,teleportLook,teleportPose,twoFingers,type TeleportLook} from '../src/ink/teleport';
+import {HeadTrack,VISOR_BEAM_MS,VISOR_CAPTION_MS,beamLook,captionAlpha,clampPhrase,eyeLine,headBox,signPlace,visorBox,type Head,type Place} from '../src/ink/visor';
+import {drawBeam,drawCaption,drawScene,drawVisor} from './visor-scene';
 import {drawSlide} from './slides';
 import {Pill,Share} from './share';
 import {mixer} from './mix';
-import {BACKGROUNDS,BACKGROUND_LABELS,COLOURS,DEFAULT_CONFIG,NS,PRESENTER_MS,SLIDE_COUNT,type Background,type Presenter,type InkConfig,type Layout,type InkStatus,type SegState,type TrackerState} from './protocol';
+import {ASSET_MAX,BACKGROUNDS,BACKGROUND_LABELS,COLOURS,DEFAULT_CONFIG,NS,PRESENTER_MS,SLIDE_COUNT,type Background,type Presenter,type InkConfig,type Layout,type InkStatus,type SegState,type TrackerState} from './protocol';
 
 const FRAME_W=320,SEND_MS=50,STALL_MS=3000;
 const testing=location.hostname==='localhost';
@@ -40,6 +42,7 @@ window.addEventListener('message',e=>{
  if(e.source===window){
   if(e.origin!==location.origin)return;
   if(d.t==='config')applyConfig(d.config);
+  else if(d.t==='assets')void applyAssets(d.image,d.audio);
   return;
  }
  if(!link.frame)link.frame=findFrame();
@@ -103,7 +106,7 @@ function step(frame:InkFrame){
 }
 /** Two fingers held to the forehead: the presenter vanishes from the frame, or comes back. Over a shared screen it pops the presenter out or in. */
 const tele={gone:false,at:-Infinity,screen:false,leave:0},trigger=new TeleportTrigger();
-const needMask=()=>effective()!=='off'||config.teleport;
+const needMask=()=>effective()!=='off'||config.teleport||config.visor;
 const teleporting=(now:number)=>!tele.screen&&(tele.gone||now-tele.at<TELEPORT_MS);
 function teleport(now:number){
  tele.at=now;clearTimeout(tele.leave);
@@ -118,15 +121,65 @@ function scheduleLeave(){
  },TELEPORT_LEAVE_MS);
 }
 function resetTeleport(){tele.gone=false;tele.at=-Infinity;tele.screen=false;clearTimeout(tele.leave);trigger.reset();}
+/** Two fingers to the side of the head: the visor look toggles, drawn over the eyes with a hero scene behind. Over a shared screen only the visor and caption apply. */
+const vis={on:false,at:-Infinity,k:.55,place:null as Place|null,shaped:-Infinity,latest:null as Head|null,seen:-1,voice:'',bmp:null as ImageBitmap|null,audio:null as ArrayBuffer|null,clip:null as AudioBuffer|null,loads:0};
+const vtrigger=new TeleportTrigger(),track=new HeadTrack();
+const sceneOn=()=>vis.on&&effective()!=='screen';
+const phrase=()=>clampPhrase(config.visorPhrase);
+function resetVisor(){vis.on=false;vis.at=-Infinity;vis.place=null;vis.latest=null;vis.seen=-1;vtrigger.reset();track.reset();}
+function toggleVisor(now:number,points:any[]){
+ if(vis.on){vis.on=false;return;}
+ const head=track.get(),tip=twoFingers(points,aspect);if(!head||!tip)return;
+ vis.k=eyeLine(tip.y,head,aspect);vis.on=true;vis.at=now;speak();
+}
+function speak(){
+ const text=phrase(),say=()=>{try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(text));vis.voice='speech';}catch{vis.voice='';}};
+ if(!vis.audio){say();return;}
+ (async()=>{vis.clip??=await mixer.decode(vis.audio!.slice(0));mixer.play(vis.clip);vis.voice='clip';})().catch(say);
+}
+const dataBytes=(url:string,kind:string)=>{
+ const m=/^data:([^;,]+)[^,]*;base64,(.*)$/s.exec(url);if(!m||!m[1].startsWith(kind+'/')||m[2].length>ASSET_MAX*1.4)return null;
+ const bin=atob(m[2]),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+ return {type:m[1],bytes};
+};
+async function applyAssets(image?:string,audio?:string){
+ const id=++vis.loads,img=image?dataBytes(image,'image'):null,snd=audio?dataBytes(audio,'audio'):null;
+ vis.audio=snd?snd.bytes.buffer as ArrayBuffer:null;vis.clip=null;
+ let bmp:ImageBitmap|null=null;
+ if(img)try{bmp=await createImageBitmap(new Blob([img.bytes],{type:img.type}));}catch{}
+ if(id!==vis.loads){bmp?.close();return;}
+ vis.bmp?.close();vis.bmp=bmp;
+}
+/** Head box from the latest mask, eased every frame; held still while a two-finger hand is up because the hand widens the mask. */
+function syncHead(now:number){
+ if(!config.visor||!maskImage||!maskCanvas)return;
+ if(vis.seen!==seg.count){vis.seen=seg.count;vis.latest=headBox(maskImage.data,maskCanvas.width,maskCanvas.height);}
+ track.update(vis.latest,now-vis.shaped<300);
+}
+function visorFx(c:CanvasRenderingContext2D,w:number,h:number,now:number,r={x:0,y:0,w,h}){
+ const head=track.get();if(!vis.on||!head)return;
+ const b=visorBox(head,vis.k,w/h,config.lightboard),px=r.x+b.x*r.w,py=r.y+b.y*r.h,pw=b.w*r.w,age=now-vis.at;
+ drawVisor(c,px,py,pw,now);
+ if(!reducedMotion()&&age<VISOR_BEAM_MS)drawBeam(c,px,py,pw,w,beamLook(age/VISOR_BEAM_MS));
+ if(age<VISOR_CAPTION_MS)drawCaption(c,phrase(),w,h,{x:(r.x+(config.lightboard?1-head.cx:head.cx)*r.w)/w,top:(r.y+head.top*r.h)/h,w:head.w*r.w/w,eye:py/h},captionAlpha(age/VISOR_CAPTION_MS));
+}
 function headTop(){return maskImage&&maskCanvas?maskTop(maskImage.data,maskCanvas.width,maskCanvas.height):null;}
 function handle(landmarks:any[],world:any[],handedness:(string|null)[]){
- if(!config.ink&&!config.teleport)return;
+ if(!config.ink&&!config.teleport&&!config.visor)return;
  const now=performance.now();let frame:InkFrame=gestures.update(landmarks,now,world,handedness,aspect);
+ const head=config.visor?track.get():null;
+ if(config.visor&&frame.hands.some(h=>twoFingers(h.landmarks,aspect)))vis.shaped=now;
  if(config.teleport){
-  const top=headTop(),signing=frame.hands.filter(h=>teleportPose(h.landmarks,top,aspect));
+  const top=headTop(),signing=frame.hands.filter(h=>head?signPlace(h.landmarks,head,aspect)==='forehead':teleportPose(h.landmarks,top,aspect));
   if(trigger.update(signing.length>0,now))teleport(now);
   // The sign looks like the colour-change pose, so a signing hand takes no part in ink.
   if(signing.length)frame={...frame,hands:frame.hands.filter(h=>!signing.includes(h))};
+ }
+ if(config.visor){
+  const places=frame.hands.map(h=>signPlace(h.landmarks,head,aspect)),sides=frame.hands.filter((_,i)=>places[i]==='left'||places[i]==='right');
+  vis.place=places.find(p=>p)??null;
+  if(vtrigger.update(sides.length>0,now))toggleVisor(now,sides[0].landmarks);
+  if(sides.length)frame={...frame,hands:frame.hands.filter(h=>!sides.includes(h))};
  }
  if(config.ink)step(frame);
  publish();
@@ -161,6 +214,7 @@ function applyConfig(next:InkConfig){
  setPresenter(config.presenter,!configSeen);configSeen=true;
  mixer.configure(config.videoVolume,config.duck,config.presenter==='in',config.hear);
  if(!config.teleport)resetTeleport();
+ if(!config.visor)resetVisor();
  if(!needMask())clearMask();else if(seg.state==='failed'&&config.background!=='screen'){config.background='off';patchConfig({background:'off'});}
  if(config.background!=='screen'&&share.track)share.stop(false);
  syncShare();
@@ -178,9 +232,10 @@ function drawFrame(p:Pipe){
  if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight;}
  const w=canvas.width,h=canvas.height,now=performance.now();
  const bg=effective();
+ syncHead(now);
  if(maskCanvas&&!noComposite&&config.teleport&&p.frames++%3===0)updatePlate(p,w,h);
  if(bg==='screen')screenFrame(p,w,h);
- else if(maskCanvas&&!noComposite&&(bg!=='off'||teleporting(now)))composite(p,w,h);
+ else if(maskCanvas&&!noComposite&&(bg!=='off'||teleporting(now)||sceneOn()))composite(p,w,h);
  else camera(ctx,video,w,h);
  if(!config.ink)return;
  board.prune(now);
@@ -195,6 +250,7 @@ function camera(c:CanvasRenderingContext2D,source:CanvasImageSource,w:number,h:n
 }
 function backdrop(p:Pipe,w:number,h:number,now:number){
  const c=p.ctx,bg=effective(),empty=teleporting(now);
+ if(sceneOn()){drawScene(c,w,h,now,phrase(),vis.bmp,vis.bmp?{w:vis.bmp.width,h:vis.bmp.height}:undefined);return;}
  if(bg==='off'||(bg==='blur'&&empty)){emptyRoom(p,w,h,bg==='blur');return;}
  if(bg==='blur'){c.filter='blur(14px)';camera(c,p.video,w,h,.04);c.filter='none';return;}
  const v=view.current(now);c.save();c.translate(w/2+v.x*w,h/2+v.y*h);c.scale(v.zoom,v.zoom);c.translate(-w/2,-h/2);
@@ -210,7 +266,7 @@ function person(p:Pipe,w:number,h:number){
 }
 function composite(p:Pipe,w:number,h:number){
  const now=performance.now();backdrop(p,w,h,now);
- if(!teleporting(now)){p.ctx.drawImage(person(p,w,h),0,0);return;}
+ if(!teleporting(now)){p.ctx.drawImage(person(p,w,h),0,0);visorFx(p.ctx,w,h,now);return;}
  drawLook(p.ctx,person(p,w,h),{x:0,y:0,w,h},look(now));
 }
 const canvasFor=(c:HTMLCanvasElement|undefined,w:number,h:number)=>{if(c&&c.width===w&&c.height===h)return c;const n=document.createElement('canvas');n.width=w;n.height=h;return n;};
@@ -277,7 +333,7 @@ function screenFrame(p:Pipe,w:number,h:number){
  if(amount<.005)return;
  const k=.85+.15*amount;
  ctx.save();ctx.globalAlpha=amount;
- if(maskCanvas&&!noComposite){const r=placement(config.layout,w,h),cx=r.x+r.w/2,cy=r.y+r.h;ctx.translate(cx,cy);ctx.scale(k,k);ctx.translate(-cx,-cy);ctx.drawImage(person(p,w,h),r.x,r.y,r.w,r.h);ctx.restore();return;}
+ if(maskCanvas&&!noComposite){const r=placement(config.layout,w,h),cx=r.x+r.w/2,cy=r.y+r.h;ctx.translate(cx,cy);ctx.scale(k,k);ctx.translate(-cx,-cy);ctx.drawImage(person(p,w,h),r.x,r.y,r.w,r.h);ctx.restore();visorFx(ctx,w,h,now,r);return;}
  // Without a person mask the camera sits in a framed box in the corner.
  const s=.3,bw=w*s,bh=h*s,bx=w-bw-w*.025,by=h-bh-h*.04,rad=Math.min(bw,bh)*.08,cx=bx+bw/2,cy=by+bh;
  ctx.translate(cx,cy);ctx.scale(k,k);ctx.translate(-cx,-cy);
@@ -390,8 +446,9 @@ if(testing)(window as any).__smInk={
  feed:(hands:any[],handedness:(string|null)[]=[])=>{synthetic=true;handle(hands,[],handedness);},
  mask:(bytes:number[]|null,mw=16,mh=12)=>{synthetic=true;if(bytes){maskPrev=null;setMask(Uint8Array.from(bytes),mw,mh);}else clearMask();},
  noComposite:(on:boolean)=>{noComposite=on;},
+ assets:(image?:string,audio?:string)=>applyAssets(image,audio),
  share:(stream:MediaStream|null)=>{if(stream)share.use(stream);else share.stop();},
  pill:()=>document.querySelector('[data-sm-ink-pill]')!==null,
  live:()=>{synthetic=false;},
- state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent}),
+ state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{on:vis.on,place:vis.place,box:track.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent}),
 };

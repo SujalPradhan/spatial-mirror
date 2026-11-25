@@ -4,20 +4,24 @@ import type {MirrorPoint} from '../mirror/contracts';
 export const TELEPORT_HOLD_MS=400,TELEPORT_MS=600,TELEPORT_COOLDOWN_MS=700,TELEPORT_LEAVE_MS=1500;
 const GRACE_MS=150,GAP=.45,SPREAD_DEG=18,NO_MASK_TOP=.45,ABOVE_HEAD=.08,BELOW_HEAD=.3;
 
-/** Index and middle straight and pressed together, ring and pinky down, tips up and level with the head. Points and headTop are fractions of the frame; headTop is null without a person mask. */
-export function teleportPose(points:MirrorPoint[],headTop:number|null,aspect=1):boolean {
- if(points?.length!==21)return false;
+/** Index and middle straight and pressed together, ring and pinky down, tips up. Gives the fingertips as frame fractions, or null for any other hand. */
+export function twoFingers(points:MirrorPoint[],aspect=1):{x:number;y:number}|null {
+ if(points?.length!==21)return null;
  const hand=points.map(p=>({x:p.x,y:p.y/aspect,z:p.z}));
- const palm=Math.hypot(hand[0].x-hand[9].x,hand[0].y-hand[9].y);if(palm<1e-5)return false;
+ const palm=Math.hypot(hand[0].x-hand[9].x,hand[0].y-hand[9].y);if(palm<1e-5)return null;
  const [index,middle,ring,pinky]=fingerStates(hand);
- if(!index.extended||!middle.extended||ring.extended||pinky.extended)return false;
+ if(!index.extended||!middle.extended||ring.extended||pinky.extended)return null;
  const gap=Math.hypot(hand[8].x-hand[12].x,hand[8].y-hand[12].y)/palm;
  const u={x:hand[8].x-hand[5].x,y:hand[8].y-hand[5].y},v={x:hand[12].x-hand[9].x,y:hand[12].y-hand[9].y};
  const spread=Math.acos(Math.max(-1,Math.min(1,(u.x*v.x+u.y*v.y)/(Math.hypot(u.x,u.y)*Math.hypot(v.x,v.y)||1))))*180/Math.PI;
- if(gap>=GAP||spread>=SPREAD_DEG)return false;
- if(hand[8].y>=hand[6].y||hand[12].y>=hand[10].y)return false;
- const tip=Math.min(points[8].y,points[12].y);
- return headTop===null?tip<NO_MASK_TOP:tip>headTop-ABOVE_HEAD&&tip<headTop+BELOW_HEAD;
+ if(gap>=GAP||spread>=SPREAD_DEG)return null;
+ if(hand[8].y>=hand[6].y||hand[12].y>=hand[10].y)return null;
+ return {x:(points[8].x+points[12].x)/2,y:Math.min(points[8].y,points[12].y)};
+}
+/** Two fingers together with the tips up and level with the head. Points and headTop are fractions of the frame; headTop is null without a person mask. */
+export function teleportPose(points:MirrorPoint[],headTop:number|null,aspect=1):boolean {
+ const tip=twoFingers(points,aspect);if(!tip)return false;
+ return headTop===null?tip.y<NO_MASK_TOP:tip.y>headTop-ABOVE_HEAD&&tip.y<headTop+BELOW_HEAD;
 }
 
 /** Fires once per hold, re-arms only after the pose has been gone longer than a short grace, and spends any hold that starts inside the cooldown. */

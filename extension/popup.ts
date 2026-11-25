@@ -1,4 +1,4 @@
-import {BACKGROUNDS,BACKGROUND_LABELS,LAYOUTS,LAYOUT_LABELS,COLOURS,SLIDE_COUNT,DEFAULT_CONFIG,IDLE_STATUS,statusText,type InkConfig,type InkStatus} from './protocol';
+import {ASSET_KEY,ASSET_MAX,type VisorAssets,BACKGROUNDS,BACKGROUND_LABELS,LAYOUTS,LAYOUT_LABELS,COLOURS,SLIDE_COUNT,DEFAULT_CONFIG,IDLE_STATUS,statusText,type InkConfig,type InkStatus} from './protocol';
 
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 let config:InkConfig=DEFAULT_CONFIG;
@@ -10,6 +10,8 @@ function render(){
  $('layout-row').hidden=config.background!=='screen';
  $('presenter').textContent=`You: ${config.presenter==='in'?'In':'Out'}`;$('presenter').setAttribute('aria-pressed',String(config.presenter==='in'));
  $<HTMLInputElement>('volume').value=String(Math.round(config.videoVolume*100));$<HTMLInputElement>('duck').checked=config.duck;$<HTMLInputElement>('hear').checked=config.hear;$<HTMLInputElement>('palm').checked=config.palm;$<HTMLInputElement>('teleport').checked=config.teleport;$<HTMLInputElement>('teleport-leave').checked=config.teleportLeave;$('leave-row').hidden=!config.teleport;
+ $<HTMLInputElement>('visor').checked=config.visor;$('visor-row').hidden=!config.visor;
+ if(document.activeElement!==$('visor-phrase'))$<HTMLInputElement>('visor-phrase').value=config.visorPhrase;
  for(const b of $('swatches').children)b.setAttribute('aria-checked',String((b as HTMLElement).dataset.colour===config.colour));
 }
 for(const colour of COLOURS){
@@ -36,6 +38,23 @@ $<HTMLInputElement>('hear').onchange=e=>save({hear:(e.target as HTMLInputElement
 $<HTMLInputElement>('palm').onchange=e=>save({palm:(e.target as HTMLInputElement).checked});
 $<HTMLInputElement>('teleport').onchange=e=>save({teleport:(e.target as HTMLInputElement).checked});
 $<HTMLInputElement>('teleport-leave').onchange=e=>save({teleportLeave:(e.target as HTMLInputElement).checked});
+$<HTMLInputElement>('visor').onchange=e=>save({visor:(e.target as HTMLInputElement).checked});
+$<HTMLInputElement>('visor-phrase').oninput=e=>save({visorPhrase:(e.target as HTMLInputElement).value.slice(0,60)});
+const readAssets=async():Promise<VisorAssets>=>({...(await chrome.storage.local.get(ASSET_KEY))[ASSET_KEY]});
+const note=(text:string)=>{$('visor-note').textContent=text;};
+async function pick(kind:'image'|'audio',file:File|undefined){
+ if(!file)return;
+ if(!file.type.startsWith(kind+'/')){note(`That is not ${kind==='image'?'an image':'an audio file'}.`);return;}
+ if(file.size>ASSET_MAX){note('Too big: 3 MB at most.');return;}
+ const url=await new Promise<string>((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result));r.onerror=()=>no(r.error);r.readAsDataURL(file);}).catch(()=>'');
+ if(!url){note('Could not read that file.');return;}
+ try{await chrome.storage.local.set({[ASSET_KEY]:{...await readAssets(),[kind]:url}});note(`${kind==='image'?'Picture':'Audio'} saved on this device.`);}
+ catch{note(`That ${kind==='image'?'picture':'clip'} could not be saved.`);$<HTMLInputElement>('visor-'+kind).value='';}
+}
+async function clearAsset(kind:'image'|'audio'){const a=await readAssets();delete a[kind];await chrome.storage.local.set({[ASSET_KEY]:a});$<HTMLInputElement>('visor-'+kind).value='';note('Cleared.');}
+$<HTMLInputElement>('visor-image').onchange=e=>void pick('image',(e.target as HTMLInputElement).files?.[0]);
+$<HTMLInputElement>('visor-audio').onchange=e=>void pick('audio',(e.target as HTMLInputElement).files?.[0]);
+$('visor-image-clear').onclick=()=>void clearAsset('image');$('visor-audio-clear').onclick=()=>void clearAsset('audio');
 $<HTMLInputElement>('guide').onchange=e=>save({guide:(e.target as HTMLInputElement).checked});
 const step=(d:number)=>save({slide:(config.slide+d+SLIDE_COUNT)%SLIDE_COUNT});
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
