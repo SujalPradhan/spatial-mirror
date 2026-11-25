@@ -4,8 +4,8 @@ import type {MirrorPoint} from '../mirror/contracts';
 export const TELEPORT_HOLD_MS=400,TELEPORT_MS=600,TELEPORT_COOLDOWN_MS=700,TELEPORT_LEAVE_MS=1500;
 const GRACE_MS=150,GAP=.45,SPREAD_DEG=18,NO_MASK_TOP=.45,ABOVE_HEAD=.08,BELOW_HEAD=.3;
 
-/** Index and middle straight and pressed together, ring and pinky down, tips up. Gives the fingertips as frame fractions, or null for any other hand. */
-export function twoFingers(points:MirrorPoint[],aspect=1):{x:number;y:number}|null {
+/** Index and middle straight and pressed together, ring and pinky down, tips up. Gives the fingertips as frame fractions, or null for any other hand. Sideways also accepts tips pointing level or diagonally, anything but down. */
+export function twoFingers(points:MirrorPoint[],aspect=1,sideways=false):{x:number;y:number}|null {
  if(points?.length!==21)return null;
  const hand=points.map(p=>({x:p.x,y:p.y/aspect,z:p.z}));
  const palm=Math.hypot(hand[0].x-hand[9].x,hand[0].y-hand[9].y);if(palm<1e-5)return null;
@@ -15,7 +15,10 @@ export function twoFingers(points:MirrorPoint[],aspect=1):{x:number;y:number}|nu
  const u={x:hand[8].x-hand[5].x,y:hand[8].y-hand[5].y},v={x:hand[12].x-hand[9].x,y:hand[12].y-hand[9].y};
  const spread=Math.acos(Math.max(-1,Math.min(1,(u.x*v.x+u.y*v.y)/(Math.hypot(u.x,u.y)*Math.hypot(v.x,v.y)||1))))*180/Math.PI;
  if(gap>=GAP||spread>=SPREAD_DEG)return null;
- if(hand[8].y>=hand[6].y||hand[12].y>=hand[10].y)return null;
+ if(sideways){
+  const out=(tip:number,pip:number,mcp:number)=>Math.hypot(hand[tip].x-hand[0].x,hand[tip].y-hand[0].y)>Math.hypot(hand[pip].x-hand[0].x,hand[pip].y-hand[0].y)&&hand[tip].y-hand[mcp].y<.5*Math.hypot(hand[tip].x-hand[mcp].x,hand[tip].y-hand[mcp].y);
+  if(!out(8,6,5)||!out(12,10,9))return null;
+ }else if(hand[8].y>=hand[6].y||hand[12].y>=hand[10].y)return null;
  return {x:(points[8].x+points[12].x)/2,y:Math.min(points[8].y,points[12].y)};
 }
 /** Two fingers together with the tips up and level with the head. Points and headTop are fractions of the frame; headTop is null without a person mask. */

@@ -374,6 +374,42 @@ try{
  assert.equal(JSON.stringify(await popup.evaluate(()=>chrome.storage.local.get('visorAssets'))),keep,'a failed save leaves what was stored untouched');
  ok('a storage failure shows a could not be saved note and stores nothing');
 
+ // 15: a realistic head with the hand and forearm merged into the mask at the temple
+ {
+  await p.bringToFront();
+  const mw=64,mh=48,hw=.22,top=.12,cx=.5,headH=1.3*hw*AS;
+  const scene=(side,angle,dy,withHand)=>{
+   const base=imagePose('victory',.5,.6);for(const [m,i] of [[11,7],[12,8],[10,6]])base[m]={...base[m],x:base[i].x+.012};
+   const wr=base[0],t=(side==='left'?1:-1)*angle*Math.PI/180;
+   const rot=base.map(q=>{const x=q.x-wr.x,y=(q.y-wr.y)/AS;return {x:wr.x+x*Math.cos(t)-y*Math.sin(t),y:wr.y+(x*Math.sin(t)+y*Math.cos(t))*AS,z:q.z};});
+   const tip={x:(rot[8].x+rot[12].x)/2,y:Math.min(rot[8].y,rot[12].y)},tx=(1-cx)+(side==='left'?-.5:.5)*hw,ty=top+dy*hw*AS;
+   const hand=rot.map(q=>({x:q.x+tx-tip.x,y:q.y+ty-tip.y,z:q.z})),raw=hand.map(q=>({...q,x:1-q.x}));
+   const xs=raw.map(q=>q.x),ys=raw.map(q=>q.y),b=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+   const m=[];for(let r=0;r<mh;r++)for(let c=0;c<mw;c++){
+    const fx=(c+.5)/mw,fy=(r+.5)/mh,dx=(fx-cx)/(hw/2),dyy=(fy-top-headH/2)/(headH/2);
+    const on=dx*dx+dyy*dyy<=1||(fy>top+headH*1.05&&Math.abs(fx-cx)<hw*1.4)||(withHand&&((fx>=b[0]&&fx<=b[2]&&fy>=b[1]&&fy<=b[3])||(Math.abs(fx-raw[0].x)<.03&&fy>=raw[0].y)));
+    m.push(on?255:0);
+   }
+   return {mask:m,hand:[raw]};
+  };
+  const run=async(f,pred,ms)=>{const end=Date.now()+ms;while(Date.now()<end){await p.evaluate(a=>{__smInk.mask(a.m,64,48);__smInk.feed(a.h);},{m:f.mask,h:f.hand});if(pred&&await pred())return true;await p.waitForTimeout(33);}return false;};
+  const off=async()=>!(await isOn());
+  await pop(()=>popup.check('#visor'));await p.waitForFunction(()=>__smInk.state().config.visor);
+  for(const [side,angle,dy] of [['left',0,.35],['right',0,.55],['left',90,.55],['right',45,.5]]){
+   const clean=scene(side,angle,dy,false),merged=scene(side,angle,dy,true);
+   await run({mask:clean.mask,hand:[]},null,700);
+   assert.equal(await isOn(),false,'off before the sign');
+   assert.ok(await run(merged,isOn,3000),`the look turns on with the hand merged into the mask: ${side} ${angle} ${JSON.stringify((await state()).visor)}`);
+   const v=(await state()).visor;
+   assert.equal(v.place,side);assert.ok(v.box&&Math.abs(v.box.w-hw)<.04&&Math.abs(v.box.cx-cx)<.03,'head box stays on the real head '+JSON.stringify(v.box));
+   await run({mask:clean.mask,hand:[]},null,900);
+   assert.ok(await run(merged,off,3000),`the same sign turns it off: ${side} ${angle}`);
+   await run({mask:clean.mask,hand:[]},null,900);
+  }
+  ok('a hand merged into the head mask at the temple, pointing up, diagonal or sideways, on either side, still toggles the look');
+  await pop(()=>popup.uncheck('#visor'));
+ }
+
  assert.deepEqual(errors,[]);assert.deepEqual(popErrors,[]);ok('no page errors');
  console.log('PASS',results.length,'checks; screenshots in',shots);
 }finally{clearTimeout(kill);await context.close();server.close();}

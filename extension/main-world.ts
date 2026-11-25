@@ -5,7 +5,7 @@ import {StyleGestures,nextIn} from '../src/ink/style';
 import {SwipeDetector} from '../src/ink/swipe';
 import {SlideView} from '../src/ink/zoom';
 import {TELEPORT_LEAVE_MS,TELEPORT_MS,TeleportTrigger,maskCentre,maskTop,teleportLook,teleportPose,twoFingers,type TeleportLook} from '../src/ink/teleport';
-import {HeadTrack,VISOR_BEAM_MS,VISOR_CAPTION_MS,beamLook,captionAlpha,clampPhrase,eyeLine,headBox,signPlace,visorBox,type Head,type Place} from '../src/ink/visor';
+import {HeadTrack,VISOR_BEAM_MS,VISOR_CAPTION_MS,beamLook,captionAlpha,clampPhrase,eyeLine,handBox,handNearHead,headBox,signPlace,visorBox,type Box,type Head,type Place} from '../src/ink/visor';
 import {drawBeam,drawCaption,drawScene,drawVisor} from './visor-scene';
 import {drawSlide} from './slides';
 import {Pill,Share} from './share';
@@ -122,14 +122,14 @@ function scheduleLeave(){
 }
 function resetTeleport(){tele.gone=false;tele.at=-Infinity;tele.screen=false;clearTimeout(tele.leave);trigger.reset();}
 /** Two fingers to the side of the head: the visor look toggles, drawn over the eyes with a hero scene behind. Over a shared screen only the visor and caption apply. */
-const vis={on:false,at:-Infinity,k:.55,place:null as Place|null,shaped:-Infinity,latest:null as Head|null,seen:-1,voice:'',bmp:null as ImageBitmap|null,audio:null as ArrayBuffer|null,clip:null as AudioBuffer|null,loads:0};
+const vis={on:false,at:-Infinity,k:.55,place:null as Place|null,shaped:-Infinity,latest:null as Head|null,seen:-1,hands:[] as Box[],handsAt:-Infinity,voice:'',bmp:null as ImageBitmap|null,audio:null as ArrayBuffer|null,clip:null as AudioBuffer|null,loads:0};
 const vtrigger=new TeleportTrigger(),track=new HeadTrack();
 const sceneOn=()=>vis.on&&effective()!=='screen';
 const phrase=()=>clampPhrase(config.visorPhrase);
-function resetVisor(){vis.on=false;vis.at=-Infinity;vis.place=null;vis.latest=null;vis.seen=-1;vtrigger.reset();track.reset();}
+function resetVisor(){vis.on=false;vis.at=-Infinity;vis.place=null;vis.latest=null;vis.seen=-1;vis.hands=[];vtrigger.reset();track.reset();}
 function toggleVisor(now:number,points:any[]){
  if(vis.on){vis.on=false;return;}
- const head=track.get(),tip=twoFingers(points,aspect);if(!head||!tip)return;
+ const head=track.get(),tip=twoFingers(points,aspect,true);if(!head||!tip)return;
  vis.k=eyeLine(tip.y,head,aspect);vis.on=true;vis.at=now;speak();
 }
 function speak(){
@@ -153,7 +153,7 @@ async function applyAssets(image?:string,audio?:string){
 /** Head box from the latest mask, eased every frame; held still while a two-finger hand is up because the hand widens the mask. */
 function syncHead(now:number){
  if(!config.visor||!maskImage||!maskCanvas)return;
- if(vis.seen!==seg.count){vis.seen=seg.count;vis.latest=headBox(maskImage.data,maskCanvas.width,maskCanvas.height);}
+ vis.latest=headBox(maskImage.data,maskCanvas.width,maskCanvas.height,now-vis.handsAt<300?vis.hands:[]);
  track.update(vis.latest,now-vis.shaped<300);
 }
 function visorFx(c:CanvasRenderingContext2D,w:number,h:number,now:number,r={x:0,y:0,w,h}){
@@ -164,11 +164,15 @@ function visorFx(c:CanvasRenderingContext2D,w:number,h:number,now:number,r={x:0,
  if(age<VISOR_CAPTION_MS)drawCaption(c,phrase(),w,h,{x:(r.x+(config.lightboard?1-head.cx:head.cx)*r.w)/w,top:(r.y+head.top*r.h)/h,w:head.w*r.w/w,eye:py/h},captionAlpha(age/VISOR_CAPTION_MS));
 }
 function headTop(){return maskImage&&maskCanvas?maskTop(maskImage.data,maskCanvas.width,maskCanvas.height):null;}
+let dbg:{at:number;aspect:number;hands:any[]}={at:0,aspect:1,hands:[]};
 function handle(landmarks:any[],world:any[],handedness:(string|null)[]){
  if(!config.ink&&!config.teleport&&!config.visor)return;
  const now=performance.now();let frame:InkFrame=gestures.update(landmarks,now,world,handedness,aspect);
  const head=config.visor?track.get():null;
- if(config.visor&&frame.hands.some(h=>twoFingers(h.landmarks,aspect)))vis.shaped=now;
+ if(config.visor){
+  vis.hands=frame.hands.map(h=>handBox(h.landmarks,.02)).filter((b):b is Box=>!!b);vis.handsAt=now;
+  if(frame.hands.some(h=>twoFingers(h.landmarks,aspect,true)||handNearHead(handBox(h.landmarks),head,aspect)))vis.shaped=now;
+ }
  if(config.teleport){
   const top=headTop(),signing=frame.hands.filter(h=>head?signPlace(h.landmarks,head,aspect)==='forehead':teleportPose(h.landmarks,top,aspect));
   if(trigger.update(signing.length>0,now))teleport(now);
@@ -181,6 +185,7 @@ function handle(landmarks:any[],world:any[],handedness:(string|null)[]){
   if(vtrigger.update(sides.length>0,now))toggleVisor(now,sides[0].landmarks);
   if(sides.length)frame={...frame,hands:frame.hands.filter(h=>!sides.includes(h))};
  }
+ if(testing)dbg={at:now,aspect,hands:frame.hands.map(h=>h.landmarks)};
  if(config.ink)step(frame);
  publish();
 }
@@ -450,5 +455,6 @@ if(testing)(window as any).__smInk={
  share:(stream:MediaStream|null)=>{if(stream)share.use(stream);else share.stop();},
  pill:()=>document.querySelector('[data-sm-ink-pill]')!==null,
  live:()=>{synthetic=false;},
+ debug:()=>({at:dbg.at,aspect:dbg.aspect,hands:dbg.hands,box:vis.latest,track:track.get(),mask:maskImage&&maskCanvas?{w:maskCanvas.width,h:maskCanvas.height,a:Array.from({length:maskCanvas.width*maskCanvas.height},(_,i)=>maskImage!.data[i*4+3])}:null,seg:seg.state,tracker:link.state}),
  state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{on:vis.on,place:vis.place,box:track.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent}),
 };

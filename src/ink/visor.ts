@@ -5,36 +5,50 @@ import type {MirrorPoint} from '../mirror/contracts';
 export interface Head {top:number;cx:number;w:number}
 export type Place='forehead'|'left'|'right';
 export const VISOR_BEAM_MS=800,VISOR_CAPTION_MS=3000,PHRASE_MAX=60,PHRASE_DEFAULT='My team',VISOR_WIDTH=1.05;
-const FOREHEAD_HALF=.25,EDGE_IN=.25,EDGE_OUT=.15,TEMPLE_MIN=.08,TEMPLE_MAX=.45,ABOVE_HEAD=.08,BELOW_HEAD=.3,EYE_DROP=.3,EYE_MIN=.35,EYE_MAX=.85;
+const FOREHEAD_HALF=.25,EDGE_IN=.35,EDGE_OUT=.35,TEMPLE_MIN=.1,TEMPLE_MAX=.85,ABOVE_HEAD=.08,BELOW_HEAD=.3,EYE_DROP=.1,EYE_MIN=.35,EYE_MAX=.8;
 const clamp=(x:number,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x));
 
-/** Longest run of person pixels in one mask row, as [start,end). */
-function run(a:Uint8ClampedArray,w:number,y:number):[number,number]|null {
+/** A rectangle in raw camera orientation, as fractions of the frame. */
+export interface Box {x0:number;y0:number;x1:number;y1:number}
+/** The box around a hand's landmarks (mirrored, as the tracker hands them on) in raw mask orientation, grown by a fraction of the hand's size. */
+export function handBox(points:MirrorPoint[],grow=.15):Box|null {
+ if(!points?.length)return null;
+ const xs=points.map(p=>1-p.x),ys=points.map(p=>p.y),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys),g=Math.max(x1-x0,y1-y0)*grow;
+ return {x0:x0-g,y0:y0-g,x1:x1+g,y1:y1+g};
+}
+/** Whether a hand reaches into the head's neighbourhood: from the top of the head to 1.2 head widths down, and 0.9 head widths either side of its middle. */
+export function handNearHead(box:Box|null,head:Head|null,aspect=1){
+ if(!box||!head)return false;
+ return box.x1>head.cx-.9*head.w&&box.x0<head.cx+.9*head.w&&box.y1>head.top&&box.y0<head.top+1.2*head.w*aspect;
+}
+
+/** Longest run of person pixels in one mask row, as [start,end), ignoring pixels inside the excluded pixel boxes. */
+function run(a:Uint8ClampedArray,w:number,y:number,skip:number[][]=[]):[number,number]|null {
  let best:[number,number]|null=null,s=-1;
  for(let x=0;x<=w;x++){
-  const on=x<w&&a[(y*w+x)*4+3]>128;
+  const on=x<w&&a[(y*w+x)*4+3]>128&&!skip.some(b=>x+.5>=b[0]&&x+.5<=b[2]&&y+.5>=b[1]&&y+.5<=b[3]);
   if(on&&s<0)s=x;else if(!on&&s>=0){if(!best||x-s>best[1]-best[0])best=[s,x];s=-1;}
  }
  return best;
 }
 /** Top, middle and width of the head from a person mask, measured on the rows just under the top; null when nobody is there. */
-export function headBox(a:Uint8ClampedArray,w:number,h:number):Head|null {
- const need=Math.max(1,Math.round(w*.03));let top=-1;
- for(let y=0;y<h&&top<0;y++){const r=run(a,w,y);if(r&&r[1]-r[0]>=need)top=y;}
+export function headBox(a:Uint8ClampedArray,w:number,h:number,exclude:Box[]=[]):Head|null {
+ const skip=exclude.map(b=>[b.x0*w,b.y0*h,b.x1*w,b.y1*h]),need=Math.max(1,Math.round(w*.03));let top=-1;
+ for(let y=0;y<h&&top<0;y++){const r=run(a,w,y,skip);if(r&&r[1]-r[0]>=need)top=y;}
  if(top<0)return null;
- const y0=top+Math.max(1,Math.round(h*.05)),y1=Math.min(h,y0+Math.max(2,Math.round(h*.1)));
+ const y0=top+Math.max(1,Math.round(h*.04)),y1=Math.min(h,top+Math.max(3,Math.round(h*.2)));
  let width=0,centre=0,n=0;
- for(let y=y0;y<y1;y++){const r=run(a,w,y);if(!r||r[1]-r[0]<need)continue;width=Math.max(width,r[1]-r[0]);centre+=(r[0]+r[1])/2;n++;}
+ for(let y=y0;y<y1;y++){const r=run(a,w,y,skip);if(!r||r[1]-r[0]<need)continue;width=Math.max(width,r[1]-r[0]);centre+=(r[0]+r[1])/2;n++;}
  if(!n)return null;
  return {top:top/h,cx:centre/n/w,w:width/w};
 }
 
-/** Where the fingertips are against the head: the middle of the forehead, or the left or right temple (as the presenter sees themselves in a mirror). */
+/** Where the fingertips are against the head: the middle of the forehead (fingers up), or the left or right temple (fingers up, level or diagonal) (as the presenter sees themselves in a mirror). */
 export function signPlace(points:MirrorPoint[],head:Head|null,aspect=1):Place|null {
  if(!head||head.w<=0)return null;
- const tip=twoFingers(points,aspect);if(!tip)return null;
- const rel=(tip.x-(1-head.cx))/head.w,dy=(tip.y-head.top)/aspect/head.w,side=Math.abs(rel);
- if(side<=FOREHEAD_HALF&&tip.y>head.top-ABOVE_HEAD&&tip.y<head.top+BELOW_HEAD)return 'forehead';
+ const tip=twoFingers(points,aspect),loose=twoFingers(points,aspect,true);if(!loose)return null;
+ const rel=(loose.x-(1-head.cx))/head.w,dy=(loose.y-head.top)/aspect/head.w,side=Math.abs(rel);
+ if(tip&&Math.abs((tip.x-(1-head.cx))/head.w)<=FOREHEAD_HALF&&tip.y>head.top-ABOVE_HEAD&&tip.y<head.top+BELOW_HEAD)return 'forehead';
  if(side>=.5-EDGE_IN&&side<=.5+EDGE_OUT&&dy>=TEMPLE_MIN&&dy<=TEMPLE_MAX)return rel<0?'left':'right';
  return null;
 }

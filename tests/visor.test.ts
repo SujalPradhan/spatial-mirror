@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HeadTrack,beamLook,captionAlpha,clampPhrase,eyeLine,headBox,signPlace,visorBox,PHRASE_DEFAULT,PHRASE_MAX,type Head} from '../src/ink/visor';
-import {teleportPose} from '../src/ink/teleport';
+import {HeadTrack,beamLook,handBox,handNearHead,captionAlpha,clampPhrase,eyeLine,headBox,signPlace,visorBox,PHRASE_DEFAULT,PHRASE_MAX,type Head} from '../src/ink/visor';
+import {teleportPose,twoFingers} from '../src/ink/teleport';
 import {imagePose,type PoseName} from './hand-fixtures';
 import real from './real-hands.json' with {type:'json'};
 
@@ -43,13 +43,13 @@ test('the middle of the forehead is the forehead sign, not a temple',()=>{
 test('between the forehead and the temple the sign is neither',()=>{
  assert.equal(signPlace(mirror(tipsAt(.5+.2*.18,.2+.2*.2*A)),head,A),'forehead','inside the middle half');
  assert.equal(signPlace(mirror(tipsAt(.5+.2*.65,.2+.2*.2*A)),head,A),'left','still at the edge');
- assert.equal(signPlace(mirror(tipsAt(.5+.2*.75,.2+.2*.2*A)),head,A),null,'well outside the head');
+ assert.equal(signPlace(mirror(tipsAt(.5+.2*.95,.2+.2*.2*A)),head,A),null,'well outside the head');
  assert.equal(signPlace(mirror(tipsAt(.5+.2*.1,.2+.2*.2*A)),{...head,w:.2},A),'forehead');
  assert.equal(signPlace(mirror(tipsAt(.5+.2*.3,.2+.2*.2*A)),head,A),'left','past the middle quarter the sign is a temple');
 });
 test('the sign at chest height or on top of the head does not count',()=>{
  assert.equal(signPlace(mirror(tipsAt(.5-.1,.8)),head,A),null,'chest');
- assert.equal(signPlace(mirror(tipsAt(.5-.1,.2+.2*.6*A)),head,A),null,'temple column but too low');
+ assert.equal(signPlace(mirror(tipsAt(.5-.1,.2+.2*.95*A)),head,A),null,'temple column but too low');
  assert.equal(signPlace(mirror(tipsAt(.5-.1,.2+.2*.02*A)),head,A),null,'temple column but at the crown');
 });
 test('without a head the sign has no place',()=>{
@@ -64,7 +64,7 @@ test('other hand shapes never have a place',()=>{
 test('no recorded real hand has a place, wherever it is moved',()=>{
  for(const s of real as {source:string;aspect:number;image:P[]}[]){
   const asp=1/s.aspect;
-  for(const [x,y] of [[.5,.3],[.4,.25],[.6,.25],[.5,.2]]){
+  for(const [x,y] of [[.5,.3],[.4,.25],[.6,.25],[.5,.2],[.4,.31],[.6,.31],[.4,.27],[.6,.27],[.38,.35],[.62,.35]]){
    const cx=s.image.reduce((m,p)=>m+p.x,0)/21,top=Math.min(...s.image.map(p=>p.y)),moved=s.image.map(p=>({x:p.x-cx+x,y:p.y-top+y,z:p.z}));
    assert.equal(signPlace(mirror(moved),head,asp),null,s.source);
   }
@@ -101,8 +101,8 @@ test('the output mirror flips the visor across the frame',()=>{
  const off=visorBox({...head,cx:.3},.5,A,true);assert.ok(Math.abs(off.x-.7)<1e-9);
 });
 test('the eye line sits below the fingertips and stays in a sane range',()=>{
- assert.ok(eyeLine(.2+.2*.2*A,head,A)>.2*1+.3-.01);
- assert.equal(eyeLine(-1,head,A),.35);assert.equal(eyeLine(2,head,A),.85);
+ assert.ok(Math.abs(eyeLine(.2+.2*.5*A,head,A)-.6)<1e-9,'tips at half a head width, eyes a tenth lower');
+ assert.equal(eyeLine(-1,head,A),.35);assert.equal(eyeLine(2,head,A),.8);
  const y=visorBox(head,eyeLine(.2+.2*.25*A,head,A),A).y;assert.ok(y>head.top&&y<head.top+head.w*A*1.3);
 });
 test('the head track eases toward the mask and does not jump',()=>{
@@ -134,4 +134,58 @@ test('the beam shoots out, holds and fades; reduced motion has none',()=>{
 });
 test('the caption fades in and out',()=>{
  assert.equal(captionAlpha(0),0);assert.equal(captionAlpha(.5),1);assert.ok(captionAlpha(.95)<1&&captionAlpha(.95)>0);assert.equal(captionAlpha(1),0);
+});
+
+/** A realistic frame: head ellipse on shoulders plus a hand and forearm merged into the head side, with the matching landmarks. */
+function realistic(asp:number,cx:number,side:'left'|'right',angle:number,dyHeads:number){
+ const hw=.22,top=.12,mw=64,mh=Math.round(64/asp),a=new Uint8ClampedArray(mw*mh*4),headH=1.3*hw*asp;
+ const base=imagePose('victory',.5,.6);for(const [m,i] of [[11,7],[12,8],[10,6]])base[m]={...base[m],x:base[i].x+.012};
+ const wrist=base[0],rad=angle*Math.PI/180,towards=side==='left'?1:-1;
+ const rot=base.map(q=>{const dx=q.x-wrist.x,dy=(q.y-wrist.y)/asp,t=towards*rad;return {x:wrist.x+dx*Math.cos(t)-dy*Math.sin(t),y:wrist.y+(dx*Math.sin(t)+dy*Math.cos(t))*asp,z:q.z};});
+ const tip0=twoFingers(rot,asp,true)!,tx=(1-cx)+(side==='left'?-.5:.5)*hw,ty=top+dyHeads*hw*asp;
+ const hand=rot.map(q=>({x:q.x+tx-tip0.x,y:q.y+ty-tip0.y,z:q.z})),box=handBox(hand,0)!,wr=hand[0];
+ for(let y=0;y<mh;y++)for(let x=0;x<mw;x++){
+  const fx=(x+.5)/mw,fy=(y+.5)/mh,dx=(fx-cx)/(hw/2),dy=(fy-top-headH/2)/(headH/2);
+  const headPx=dx*dx+dy*dy<=1,torso=fy>top+headH*1.05&&Math.abs(fx-cx)<hw*1.4;
+  const handPx=fx>=box.x0&&fx<=box.x1&&fy>=box.y0&&fy<=box.y1,arm=Math.abs(fx-(1-wr.x))<.03&&fy>=wr.y;
+  if(headPx||torso||handPx||arm)a[(y*mw+x)*4+3]=255;
+ }
+ return {a,mw,mh,hand,head:{top,cx,w:hw}};
+}
+for(const [name,asp] of [['640x480',4/3],['1280x720',16/9]] as [string,number][])
+for(const side of ['left','right'] as const)
+for(const [pose,angle,dy] of [['pointing up',0,.35],['pointing up at eyebrow height',0,.55],['diagonal',45,.5],['sideways toward the head',90,.55]] as [string,number,number][])
+// A hand held up at the temple covers part of the head, so only the frozen head is trusted there.
+test(`${name}: two fingers ${pose} at the ${side} temple, hand merged into the mask`,()=>{
+ const r=realistic(asp,.45,side,angle,dy),exclude=[handBox(r.hand,.02)!],measured=headBox(r.a,r.mw,r.mh,exclude)!;
+ if(angle>0)assert.ok(Math.abs(measured.cx-r.head.cx)<.1*r.head.w&&Math.abs(measured.w-r.head.w)<.1*r.head.w&&Math.abs(measured.top-r.head.top)<.1*r.head.w*asp,'head measured around the hand '+JSON.stringify(measured));
+ assert.equal(signPlace(r.hand,r.head,asp),side,'true head');
+ if(angle>0)assert.equal(signPlace(r.hand,measured,asp),side,'measured head');
+ assert.ok(handNearHead(handBox(r.hand),measured,asp),'the hand counts as near the head, so the track freezes');
+});
+test('without excluding the hand the merged mask is wrong, which is why it is excluded',()=>{
+ let polluted=0;
+ for(const side of ['left','right'] as const){
+  const r=realistic(4/3,.45,side,0,.35),raw=headBox(r.a,r.mw,r.mh)!;
+  if(Math.abs(raw.w-r.head.w)>.1*r.head.w||Math.abs(raw.cx-r.head.cx)>.1*r.head.w)polluted++;
+ }
+ assert.ok(polluted>0,'the plain measure is thrown off when a hand reaches the head');
+});
+test('the head track keeps the clean head while a hand near the head is merged in',()=>{
+ const clean=realistic(4/3,.45,'left',0,.35),t=new HeadTrack();
+ const c=headBox(maskOf(64,48,.45,.12,.22),64,48)!;t.update(c);
+ const dirty=headBox(clean.a,clean.mw,clean.mh)!;
+ t.update(dirty,handNearHead(handBox(clean.hand),t.get(),4/3));
+ assert.ok(Math.abs(t.get()!.w-c.w)<1e-9&&Math.abs(t.get()!.cx-c.cx)<1e-9,'frozen on the clean head');
+});
+test('a hand far from the head does not freeze the track',()=>{
+ const head={top:.12,cx:.5,w:.2};
+ assert.equal(handNearHead(handBox(mirror(imagePose('open',.5,.9)))!,head,4/3),false,'hand at the chest');
+ assert.equal(handNearHead(handBox(mirror(imagePose('open',.5,.25)))!,head,4/3),true);
+});
+test('near misses beside the head still fail: spread peace sign, chest height, down-pointing',()=>{
+ const head={top:.12,cx:.45,w:.22},y=.12+.22*.55*4/3,x=(1-.45)-.5*.22;
+ assert.equal(signPlace(mirror(tipsAt(1-x,y,peace)),head,4/3),null,'peace sign at the temple');
+ assert.equal(signPlace(mirror(tipsAt(1-x,.85)),head,4/3),null,'chest height');
+ assert.equal(signPlace(mirror(tipsAt(1-x,y).map(p=>({...p,y:2*y-p.y}))),head,4/3),null,'fingers pointing down');
 });
