@@ -9,10 +9,10 @@ export const LAYOUT_LABELS:Record<Layout,string>={corner:'Corner',side:'Side',fu
 export const SLIDE_COUNT=6;
 export type SegState='idle'|'ok'|'failed';
 export type Presenter='in'|'out';
-export interface InkConfig {ink:boolean;keep:boolean;lightboard:boolean;colour:string;background:Background;slide:number;guide:boolean;clearAt:number;layout:Layout;presenter:Presenter;videoVolume:number;duck:boolean;hear:boolean;palm:boolean;teleport:boolean;teleportLeave:boolean;visor:boolean;visorPhrase:string;cloak:boolean;cloakColour:CloakColour;cloakSensitivity:number;cloakCapture:number}
+export interface InkConfig {ink:boolean;keep:boolean;lightboard:boolean;colour:string;background:Background;slide:number;guide:boolean;clearAt:number;layout:Layout;presenter:Presenter;videoVolume:number;duck:boolean;hear:boolean;palm:boolean;teleport:boolean;teleportLeave:boolean;visor:boolean;visorPhrase:string;cloak:boolean;cloakColour:CloakColour;cloakSensitivity:number;cloakCapture:number;visorDebug:boolean;visorToggle:number}
 export const DUCK_LEVEL=.3;
 export const PRESENTER_MS=250;
-export const DEFAULT_CONFIG:InkConfig={ink:true,keep:false,lightboard:true,colour:'#ff3b30',background:'off',slide:0,guide:true,clearAt:0,layout:'corner',presenter:'in',videoVolume:.6,duck:true,hear:false,palm:false,teleport:false,teleportLeave:false,visor:false,visorPhrase:'My team',cloak:false,cloakColour:'green',cloakSensitivity:.5,cloakCapture:0};
+export const DEFAULT_CONFIG:InkConfig={ink:true,keep:false,lightboard:true,colour:'#ff3b30',background:'off',slide:0,guide:true,clearAt:0,layout:'corner',presenter:'in',videoVolume:.6,duck:true,hear:false,palm:false,teleport:false,teleportLeave:false,visor:false,visorPhrase:'My team',cloak:false,cloakColour:'green',cloakSensitivity:.5,cloakCapture:0,visorDebug:false,visorToggle:0};
 export const ASSET_KEY='visorAssets',ASSET_MAX=3*1024*1024;
 export interface VisorAssets {image?:string;audio?:string}
 export const COLOURS=['#ff3b30','#ffd60a','#30d158','#0a84ff'];

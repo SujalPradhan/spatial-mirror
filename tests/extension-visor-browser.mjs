@@ -8,7 +8,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {imagePose} from './hand-fixtures.ts';
 
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),ext=path.join(root,'dist-extension');
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),ext=process.env.EXT_DIR||path.join(root,'dist-extension');
 const shots=process.env.SHOTS||path.join(tmpdir(),'sm-ink-visor');
 await mkdir(shots,{recursive:true});
 const nonce='n0nce123',CSP=`script-src 'nonce-${nonce}'; require-trusted-types-for 'script'`;
@@ -407,6 +407,43 @@ try{
    await run({mask:clean.mask,hand:[]},null,900);
   }
   ok('a hand merged into the head mask at the temple, pointing up, diagonal or sideways, on either side, still toggles the look');
+  await pop(()=>popup.uncheck('#visor'));
+ }
+
+ // 16: an open hand beside the head, the hold ring, the manual toggle and the debug readout
+ {
+  await pop(()=>popup.check('#visor'));await p.waitForFunction(()=>__smInk.state().config.visor);
+  await setMask(0);await feedFor([],700);
+  const palmAt=(x,y)=>[imagePose('open',x,y)];
+  const PL=palmAt(.625,TIP_Y+.16),PR=palmAt(.375,TIP_Y+.16),PCHEST=palmAt(.625,.8);
+  await feedFor(PL,450);
+  let s=await state();
+  assert.equal(s.visor.on,false,'not at once');assert.ok(s.visor.progress>.2&&s.visor.progress<1,'hold progress shows '+s.visor.progress);
+  assert.deepEqual(s.visor.reads,['palm']);
+  await shot('palm-holding');
+  assert.ok(await feedUntil(PL,isOn,3000),'open hand turns the look on');
+  await feedFor([],900);await feedFor(PL,1400);assert.equal(await isOn(),false,'same sign turns it off, once per hold');await feedFor([],900);
+  assert.ok(await feedUntil(PR,isOn,3000),'right side too');await feedFor([],900);await feedFor(PR,1400);await feedFor([],900);assert.equal(await isOn(),false);
+  await feedFor(PCHEST,1500);assert.equal(await isOn(),false,'open hand at chest height does nothing');
+  const colour=(await state()).config.colour;
+  await feedFor(PL,300);assert.equal((await state()).config.colour,colour,'open palm does not change ink colour');
+  await feedFor([],700);
+  ok('an open hand held still beside the head toggles the look on either side, shows hold progress, and does nothing at chest height');
+
+  await pop(()=>popup.click('#visor-toggle'));await p.waitForFunction(()=>__smInk.state().visor.on);await feedFor([],500);
+  assert.ok((await VISOR()).n>300,'visor drawn after the manual toggle');await shot('manual-on');
+  await pop(()=>popup.click('#visor-toggle'));await p.waitForFunction(()=>!__smInk.state().visor.on);
+  await p.bringToFront();await p.keyboard.press('Alt+Shift+V');await p.waitForFunction(()=>__smInk.state().visor.on,null,{timeout:3000});
+  await p.keyboard.press('Alt+Shift+V');await p.waitForFunction(()=>!__smInk.state().visor.on,null,{timeout:3000});
+  ok('the popup button and Alt+Shift+V toggle the look by hand');
+
+  const dark=()=>p.evaluate(()=>{const c=probe(.455,.15);return c[0]<60&&c[1]<90&&c[2]<60;});
+  await feedFor([],300);assert.equal(await dark(),false,'no readout by default');
+  await pop(()=>popup.check('#visor-debug'));await p.waitForFunction(()=>__smInk.state().config.visorDebug);
+  await feedFor(PL,450);await shot('debug');assert.equal(await dark(),true,'debug readout drawn');
+  await pop(()=>popup.uncheck('#visor-debug'));await p.waitForFunction(()=>!__smInk.state().config.visorDebug);
+  await feedFor([],900);assert.equal(await dark(),false,'readout gone');
+  ok('the gesture debug readout draws only when switched on');
   await pop(()=>popup.uncheck('#visor'));
  }
 

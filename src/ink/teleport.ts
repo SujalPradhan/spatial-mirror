@@ -2,7 +2,7 @@ import {fingerStates} from '../mirror/gestures';
 import type {MirrorPoint} from '../mirror/contracts';
 
 export const TELEPORT_HOLD_MS=400,TELEPORT_MS=600,TELEPORT_COOLDOWN_MS=700,TELEPORT_LEAVE_MS=1500;
-const GRACE_MS=150,GAP=.45,SPREAD_DEG=18,NO_MASK_TOP=.45,ABOVE_HEAD=.08,BELOW_HEAD=.3;
+const GRACE_MS=150,GAP=.45,SPREAD_DEG=18,LOOSE_GAP=.6,LOOSE_SPREAD_DEG=26,NO_MASK_TOP=.45,ABOVE_HEAD=.08,BELOW_HEAD=.3;
 
 /** Index and middle straight and pressed together, ring and pinky down, tips up. Gives the fingertips as frame fractions, or null for any other hand. Sideways also accepts tips pointing level or diagonally, anything but down. */
 export function twoFingers(points:MirrorPoint[],aspect=1,sideways=false):{x:number;y:number}|null {
@@ -14,7 +14,7 @@ export function twoFingers(points:MirrorPoint[],aspect=1,sideways=false):{x:numb
  const gap=Math.hypot(hand[8].x-hand[12].x,hand[8].y-hand[12].y)/palm;
  const u={x:hand[8].x-hand[5].x,y:hand[8].y-hand[5].y},v={x:hand[12].x-hand[9].x,y:hand[12].y-hand[9].y};
  const spread=Math.acos(Math.max(-1,Math.min(1,(u.x*v.x+u.y*v.y)/(Math.hypot(u.x,u.y)*Math.hypot(v.x,v.y)||1))))*180/Math.PI;
- if(gap>=GAP||spread>=SPREAD_DEG)return null;
+ if(gap>=(sideways?LOOSE_GAP:GAP)||spread>=(sideways?LOOSE_SPREAD_DEG:SPREAD_DEG))return null;
  if(sideways){
   const out=(tip:number,pip:number,mcp:number)=>Math.hypot(hand[tip].x-hand[0].x,hand[tip].y-hand[0].y)>Math.hypot(hand[pip].x-hand[0].x,hand[pip].y-hand[0].y)&&hand[tip].y-hand[mcp].y<.5*Math.hypot(hand[tip].x-hand[mcp].x,hand[tip].y-hand[mcp].y);
   if(!out(8,6,5)||!out(12,10,9))return null;
@@ -30,11 +30,14 @@ export function teleportPose(points:MirrorPoint[],headTop:number|null,aspect=1):
 /** Fires once per hold, re-arms only after the pose has been gone longer than a short grace, and spends any hold that starts inside the cooldown. */
 export class TeleportTrigger {
  private since:number|null=null;private seen=0;private fired=false;private last=-Infinity;
- update(active:boolean,at:number){
-  if(!active){if(this.since!==null&&at-this.seen>=GRACE_MS){this.since=null;this.fired=false;}return false;}
+ constructor(private readonly grace=GRACE_MS){}
+ /** How far through the hold, 0 to 1; 0 when idle or already fired. */
+ progress(at:number,hold=TELEPORT_HOLD_MS){return this.since===null||this.fired||at-this.seen>this.grace?0:Math.min(1,(at-this.since)/hold);}
+ update(active:boolean,at:number,hold=TELEPORT_HOLD_MS){
+  if(!active){if(this.since!==null&&at-this.seen>=this.grace){this.since=null;this.fired=false;}return false;}
   if(this.since===null){this.since=at;if(at-this.last<TELEPORT_COOLDOWN_MS)this.fired=true;}
   this.seen=at;
-  if(this.fired||at-this.since<TELEPORT_HOLD_MS)return false;
+  if(this.fired||at-this.since<hold)return false;
   this.fired=true;this.last=at;return true;
  }
  reset(){this.since=null;this.fired=false;}

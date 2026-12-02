@@ -3,7 +3,7 @@ import {cp,mkdir,rm} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),out=path.join(root,'dist-extension'),at=(...p)=>path.join(root,...p);
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),out=process.env.EXT_OUT||path.join(root,'dist-extension'),at=(...p)=>path.join(root,...p);
 await rm(out,{recursive:true,force:true});await mkdir(out,{recursive:true});
 await build({entryPoints:Object.fromEntries(['main-world','content','background','popup','tracker'].map(n=>[n,at('extension',`${n}.ts`)])),outdir:out,bundle:true,format:'iife',target:'chrome120',platform:'browser',minify:true,legalComments:'none',logLevel:'warning'});
 for(const f of ['manifest.json','tracker.html','popup.html','popup.css'])await cp(at('extension',f),path.join(out,f));

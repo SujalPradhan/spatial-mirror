@@ -189,3 +189,58 @@ test('near misses beside the head still fail: spread peace sign, chest height, d
  assert.equal(signPlace(mirror(tipsAt(1-x,.85)),head,4/3),null,'chest height');
  assert.equal(signPlace(mirror(tipsAt(1-x,y).map(p=>({...p,y:2*y-p.y}))),head,4/3),null,'fingers pointing down');
 });
+
+import {VISOR_GRACE_MS,VISOR_PALM_MS,palmSign,templeZones,visorRead} from '../src/ink/visor';
+import {TeleportTrigger} from '../src/ink/teleport';
+
+/** A recorded hand (raw orientation) rotated in the image plane, scaled so the palm is palmLen head widths long, with its palm centre at (x,y) mirrored. */
+function realAt(src:{image:P[];aspect:number},deg:number,x:number,y:number,hd:Head,palmLen=.7,flip=false){
+ const a=src.aspect,h=src.image,c=h[9],len=Math.hypot(h[0].x-c.x,(h[0].y-c.y)/a),k=palmLen*hd.w/len,r=deg*Math.PI/180;
+ return h.map(p=>{
+  const dx=(p.x-c.x)*(flip?-1:1),dy=(p.y-c.y)/a,rx=dx*Math.cos(r)-dy*Math.sin(r),ry=dx*Math.sin(r)+dy*Math.cos(r);
+  return {x:1-(1-x+0)+(-rx*k)*-1,y:y+ry*k*A,z:p.z};
+ });
+}
+const sideways=real.filter(r=>r.source==='woman_hands')[1] as any;
+/** The recorded sideways open hand turned so the fingers point up. */
+const upright=(deg=0,x=.3,y=.35,hd=head,len=.7,flip=false)=>realAt({image:sideways.image,aspect:A},(flip?90:-90)+deg,x,y,hd,len,flip);
+
+test('an open hand held up beside the head reads as a palm sign on either side and at several head sizes',()=>{
+ for(const w of [.14,.2,.3])for(const side of [-1,1]){
+  const hd:Head={top:.2,cx:.5,w},x=.5+side*.7*w,y=.2+.4*w*A,h=upright(0,x,y,hd,.7,side>0);
+  const r=visorRead(h,hd,A,0);
+  assert.equal(r.kind,'palm',`w ${w} side ${side} ${JSON.stringify(r)}`);
+  assert.equal((r as any).place,side<0?'left':'right');
+ }
+});
+test('an open hand that is moving, at the chest, pointing down, or a fist at the temple, is not a sign',()=>{
+ const x=.5-.7*head.w,y=.2+.4*head.w*A,h=upright(0,x,y);
+ assert.equal(visorRead(h,head,A,1).kind,null);
+ assert.equal(visorRead(upright(0,x,.8),head,A,0).kind,null);
+ assert.equal(visorRead(upright(180,x,y),head,A,0).kind,null);
+ assert.equal(visorRead(upright(0,.5,.2+.4*head.w*A),head,A,0).kind,null,'in front of the face');
+ const fist=mirror(imagePose('fist',.5-.7*head.w,y)).map(p=>({...p}));
+ assert.equal(visorRead(fist,head,A,0).kind,null);
+ assert.equal(visorRead(h,null,A,0).kind,null);
+});
+test('a tilted open hand still counts',()=>{
+ for(const deg of [-25,-12,12,25]){const hd=head,r=visorRead(upright(deg,.5-.7*hd.w,.2+.4*hd.w*A),hd,A,0);assert.equal(r.kind,'palm','tilt '+deg);}
+});
+test('two fingers pressed together near the temple still read as fingers with a looser gap than before',()=>{
+ const h=mirror(tipsAt(.5-.5*head.w,.2+.4*head.w*A));
+ assert.equal(visorRead(h,head,A,0).kind,'fingers');
+});
+test('the temple zones sit either side of the head',()=>{
+ const z=templeZones(head,A);assert.ok(z.left.x1<.5&&z.right.x0>.5&&z.left.y0>head.top);
+ assert.equal(palmSign(upright(0,.5-.7*head.w,.2+.4*head.w*A),head,A)?.place,'left');
+});
+test('the visor hold survives a dropped frame at a slow tracker rate, the plain hold does not',()=>{
+ const run=(t:TeleportTrigger,hold:number)=>{let fired=false;for(let at=0;at<=1500;at+=110){const active=!(at>=330&&at<=440);if(t.update(active,at,hold))fired=true;}return fired;};
+ assert.equal(run(new TeleportTrigger(VISOR_GRACE_MS),VISOR_PALM_MS),true);
+ assert.equal(run(new TeleportTrigger(),VISOR_PALM_MS),false,'the old 150 ms grace resets on two missed frames');
+});
+test('hold progress rises to 1 and is 0 when idle or after firing',()=>{
+ const t=new TeleportTrigger(VISOR_GRACE_MS);assert.equal(t.progress(0,1000),0);
+ t.update(true,0,1000);t.update(true,500,1000);assert.ok(Math.abs(t.progress(500,1000)-.5)<1e-9);
+ assert.equal(t.update(true,1000,1000),true);assert.equal(t.progress(1000,1000),0);
+});

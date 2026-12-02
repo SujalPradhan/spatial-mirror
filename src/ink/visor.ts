@@ -1,10 +1,11 @@
 import {twoFingers} from './teleport';
+import {fingerStates} from '../mirror/gestures';
 import type {MirrorPoint} from '../mirror/contracts';
 
 /** The head in raw camera orientation, as fractions of the frame: top row, horizontal centre and width. */
 export interface Head {top:number;cx:number;w:number}
 export type Place='forehead'|'left'|'right';
-export const VISOR_BEAM_MS=800,VISOR_CAPTION_MS=3000,PHRASE_MAX=60,PHRASE_DEFAULT='My team',VISOR_WIDTH=1.05;
+export const VISOR_FINGERS_MS=500,VISOR_PALM_MS=900,VISOR_GRACE_MS=450,PALM_STILL=.35,VISOR_BEAM_MS=800,VISOR_CAPTION_MS=3000,PHRASE_MAX=60,PHRASE_DEFAULT='My team',VISOR_WIDTH=1.05;
 const FOREHEAD_HALF=.25,EDGE_IN=.35,EDGE_OUT=.35,TEMPLE_MIN=.1,TEMPLE_MAX=.85,ABOVE_HEAD=.08,BELOW_HEAD=.3,EYE_DROP=.1,EYE_MIN=.35,EYE_MAX=.8;
 const clamp=(x:number,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x));
 
@@ -83,3 +84,32 @@ export function beamLook(t:number,reduced=false){
 }
 /** Caption opacity t of the way through its life: quick in, slow out. */
 export const captionAlpha=(t:number)=>t<0||t>=1?0:Math.min(1,t*VISOR_CAPTION_MS/150,(1-t)*VISOR_CAPTION_MS/400);
+
+export interface Zone {x0:number;y0:number;x1:number;y1:number}
+/** The two side zones where a sign counts, in mirrored frame fractions (as the presenter sees themselves). */
+export function templeZones(head:Head,aspect=1):{left:Zone;right:Zone}{
+ const cx=1-head.cx,y0=head.top+TEMPLE_MIN*head.w*aspect,y1=head.top+TEMPLE_MAX*head.w*aspect,a=.5-EDGE_IN,b=.5+EDGE_OUT;
+ return {left:{x0:cx-b*head.w,x1:cx-a*head.w,y0,y1},right:{x0:cx+a*head.w,x1:cx+b*head.w,y0,y1}};
+}
+const PALM_SIDE_MIN=.3,PALM_SIDE_MAX=1.2,PALM_DY_MIN=-.2,PALM_DY_MAX=1;
+/** An open hand with the fingers up, held beside the head: index, middle and ring straight, wrist below the knuckles. Gives the palm centre, or null. */
+export function palmSign(points:MirrorPoint[],head:Head|null,aspect=1):{x:number;y:number;place:Place}|null {
+ if(!head||head.w<=0||points?.length!==21)return null;
+ const hand=points.map(p=>({x:p.x,y:p.y/aspect,z:p.z})),[index,middle,ring]=fingerStates(hand);
+ if(!index.extended||!middle.extended||!ring.extended)return null;
+ const up=hand[9].y<hand[0].y-.5*Math.hypot(hand[9].x-hand[0].x,hand[9].y-hand[0].y)&&hand[12].y<hand[9].y;if(!up)return null;
+ const c=points[9],rel=(c.x-(1-head.cx))/head.w,dy=(c.y-head.top)/aspect/head.w,side=Math.abs(rel);
+ if(side<PALM_SIDE_MIN||side>PALM_SIDE_MAX||dy<PALM_DY_MIN||dy>PALM_DY_MAX)return null;
+ return {x:c.x,y:c.y,place:rel<0?'left':'right'};
+}
+export type VisorRead={kind:'fingers'|'palm';place:Place;x:number;y:number}|{kind:null;why:string};
+/** What a hand is doing against the head, for the sign and for the debug readout. A palm only counts when it is still. */
+export function visorRead(points:MirrorPoint[],head:Head|null,aspect=1,speed=0):VisorRead {
+ if(!head)return {kind:null,why:'no head'};
+ const loose=twoFingers(points,aspect,true),place=signPlace(points,head,aspect);
+ if(loose&&(place==='left'||place==='right'))return {kind:'fingers',place,x:loose.x,y:loose.y};
+ const palm=palmSign(points,head,aspect);
+ if(palm)return speed>PALM_STILL?{kind:null,why:'open hand moving'}:{kind:'palm',...palm};
+ if(loose)return {kind:null,why:place==='forehead'?'two fingers at forehead':'two fingers outside temple zone'};
+ return {kind:null,why:'shape not seen'};
+}
