@@ -5,7 +5,7 @@ label{display:flex;gap:8px;align-items:center}
 #swatches{display:flex;gap:8px}
 #swatches button{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
 #swatches button[aria-checked=true]{border-color:#fff}
-#clear{padding:6px;border:1px solid #444;border-radius:6px;background:#23262d;color:inherit;cursor:pointer}
+#clear,#cloak-capture{padding:6px;border:1px solid #444;border-radius:6px;background:#23262d;color:inherit;cursor:pointer}
 #status{margin:0;color:#9aa}
 #backgrounds{display:flex;gap:6px}
 #backgrounds button{flex:1;height:30px;border-radius:6px;border:2px solid transparent;cursor:pointer;padding:0;color:#fff;font:11px system-ui,sans-serif;text-shadow:0 1px 2px #000}
@@ -14,16 +14,16 @@ label{display:flex;gap:8px;align-items:center}
 #slides{display:flex;gap:8px;align-items:center;justify-content:space-between}
 #slides button{width:32px;padding:4px;border:1px solid #444;border-radius:6px;background:#23262d;color:inherit;cursor:pointer}
 #layout-row{display:grid;gap:6px}
-#layout-row[hidden],#leave-row[hidden],#visor-row[hidden]{display:none}
+#layout-row[hidden],#leave-row[hidden],#visor-row[hidden],#cloak-row[hidden]{display:none}
 #layouts{display:flex;gap:6px}
 #layouts button{flex:1;padding:4px;border:1px solid #444;border-radius:6px;background:#23262d;color:inherit;cursor:pointer;font:11px system-ui,sans-serif}
 #layouts button[aria-checked=true]{background:#eee;color:#16181d;border-color:#eee}
 #presenter{padding:6px;border:1px solid #444;border-radius:6px;background:#23262d;color:inherit;cursor:pointer}
 #presenter[aria-pressed=true]{background:#eee;color:#16181d;border-color:#eee}
 .range{display:grid;gap:4px}
-#visor-row{display:grid;gap:6px}
+#visor-row,#cloak-row{display:grid;gap:6px}
 .field{display:grid;gap:4px}
-#visor-phrase{padding:5px 6px;border:1px solid #444;border-radius:6px;background:#23262d;color:inherit;font:inherit}
+#visor-phrase,#cloak-colour{padding:5px 6px;border:1px solid #444;border-radius:6px;background:#23262d;color:inherit;font:inherit}
 .file{display:grid;grid-template-columns:1fr auto;gap:4px;align-items:center}
 .file span{grid-column:1/3;color:#9aa;font-size:11px}
 .file input{min-width:0;font-size:11px}
