@@ -85,7 +85,7 @@ function cloakView(p:Pipe,w:number,h:number,now:number):CanvasImageSource{
  if(!person)return p.video;
  return c.apply(p.video,w,h,person,config.cloakColour,config.cloakSensitivity,config.cloakCustom)??p.video;
 }
-function startPick(){const now=performance.now();for(const p of pipes){p.cloak??=new Cloak();if(p.cloak.phase(now)==='idle')p.cloak.pickBegin(now);}publish();}
+function startPick(){const now=performance.now();for(const p of pipes){p.cloak??=new Cloak();if(p.cloak.phase(now)==='idle')p.cloak.pickBegin(now);else p.cloak.pickBusy(now);}publish();}
 /** The light check runs on the camera the tracker reads, whatever the cloak is doing. */
 function watchLight(p:Pipe,w:number,h:number,now:number){
  if(p!==feeder)return;
@@ -259,7 +259,7 @@ function setMask(bytes:Uint8Array,mw:number,mh:number){
 }
 let lastPublished='',configSeen=false;
 function publish(){
- const status:InkStatus={tracker:link.state,hand:ctl.cursor!==null,fps:Math.round(link.fps),ms:Math.round(link.ms),seg:seg.state,segMs:Math.round(seg.ms),share:share.live,cloak:cloakState(),pick:config.cloak?feeder?.cloak?.pick:undefined,light:light.state};
+ const status:InkStatus={tracker:link.state,hand:ctl.cursor!==null,fps:Math.round(link.fps),ms:Math.round(link.ms),seg:seg.state,segMs:Math.round(seg.ms),share:share.live,cloak:cloakState(),pick:config.cloak?feeder?.cloak?.pickInfo(performance.now(),config.cloakColour):undefined,light:light.state};
  const json=JSON.stringify(status);if(json===lastPublished)return;lastPublished=json;toContent({t:'status',status});
 }
 function applyConfig(next:InkConfig){
@@ -522,5 +522,5 @@ if(testing)(window as any).__smInk={
  pill:()=>document.querySelector('[data-sm-ink-pill]')!==null,
  live:()=>{synthetic=false;},
  debug:()=>({at:dbg.at,aspect:dbg.aspect,hands:dbg.hands,box:vis.latest,track:track.get(),mask:maskImage&&maskCanvas?{w:maskCanvas.width,h:maskCanvas.height,a:Array.from({length:maskCanvas.width*maskCanvas.height},(_,i)=>maskImage!.data[i*4+3])}:null,seg:seg.state,tracker:link.state}),
- state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{manual,progress:vinfo.progress,reads:vinfo.hands.map(x=>x.read.kind??x.read.why),on:vis.on,place:vis.place,box:track.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent,cloak:{status:cloakState(),pick:feeder?.cloak?.pick,light:light.state,ms:feeder?.cloak?.ms??0,room:!!feeder?.cloak?.hasRoom}}),
+ state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{manual,progress:vinfo.progress,reads:vinfo.hands.map(x=>x.read.kind??x.read.why),on:vis.on,place:vis.place,box:track.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent,cloak:{status:cloakState(),pick:feeder?.cloak?.pickInfo(performance.now(),config.cloakColour),light:light.state,ms:feeder?.cloak?.ms??0,room:!!feeder?.cloak?.hasRoom}}),
 };

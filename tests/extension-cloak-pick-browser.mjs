@@ -56,7 +56,7 @@ const kill=setTimeout(()=>{console.error('FAIL timed out');process.exit(1);},Num
 const only=process.env.ONLY?process.env.ONLY.split(','):null,wanted=n=>!only||only.includes(n);
 const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 const TEAL=[0,128,128],LIGHT_BLUE=[155,180,205];
-const SKIN_TEXT='That looks like skin. Hold the cloth closer.',ROOM_TEXT='Parts of your room are this colour too.',DARK_TEXT='Too dark. Add light in front of you.',FAINT_TEXT='Cloth colour looks faint. Add light or raise sensitivity.';
+const SKIN_TEXT='That looks like skin or a bare wall. Fill the box with the cloth.',BUSY_TEXT='Finish the room capture, then pick again.',ROOM_TEXT='Parts of your room are this colour too.',DARK_TEXT='Too dark. Add light in front of you.',FAINT_TEXT='Cloth colour looks faint. Add light or raise sensitivity.';
 const perf={};
 
 async function launch(name,videoOpts,cloth=TEAL,skin=SKIN){
@@ -143,6 +143,11 @@ async function pickScenario(name,cloth,oracle,preset,{faint=false,roomWarn=false
   const note=await popup.textContent('#pick-note');
   if(roomWarn)assert.ok(note.includes(ROOM_TEXT),note);if(faint)assert.ok(note.includes('Colour looks faint'),note);
   await popup.screenshot({path:path.join(shots,`popup_picked_${name}.png`)});
+  // Switching away from the picked colour clears the note.
+  await pop(()=>popup.selectOption('#cloak-colour','green'));
+  await popup.waitForFunction(()=>document.getElementById('pick-note').textContent==='',null,{timeout:5000});
+  await pop(()=>popup.selectOption('#cloak-colour','custom'));
+  await until(()=>__smInk.state().config.cloakColour==='custom');
   // After the pick the cloth goes, and the head stays.
   await until(()=>phase()==='room',null,30000);await until(()=>phase()==='person',null,30000);await p.waitForTimeout(2000);
   const f0=await p.evaluate(()=>outFrames()),s0=Date.now();
@@ -195,6 +200,14 @@ async function skinScenario(){
   assert.equal(await popup.evaluate(()=>document.getElementById('cloak-custom').disabled),true,'custom is not selectable when nothing was picked');
   await popup.screenshot({path:path.join(shots,'popup_pick_failed.png')});
   ok('skin in the box: the pick fails with the skin text and the colour stays',JSON.stringify(st.cloak.pick));
+  await popup.waitForFunction(()=>document.getElementById('pick-note').textContent==='',null,{timeout:12000});
+  ok('a finished pick note clears after about 8 s');
+  // Picking during a room capture says so.
+  await pop(()=>popup.click('#cloak-capture'));await until(()=>__smInk.state().cloak.status==='countdown',null,5000);
+  await pop(()=>popup.click('#cloak-pick'));
+  await until(()=>__smInk.state().cloak.pick?.reason==='busy',null,5000);
+  await popup.waitForFunction(x=>document.getElementById('pick-note').textContent===x,BUSY_TEXT,{timeout:5000});
+  ok('a pick during the room capture is refused with the busy text');
   assert.deepEqual(t.errors,[],'page errors');
  }finally{await t.context.close();}
 }

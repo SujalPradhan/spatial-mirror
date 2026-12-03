@@ -11,7 +11,7 @@ const SKINS:Rgb[]=[[255,224,189],[255,205,148],[241,194,125],[234,192,134],[224,
 const WALLS:Rgb[]=[[255,255,255],[250,250,250],[245,235,215],[255,250,240],[230,220,200],[222,184,135],[200,190,175],[180,175,170],[120,120,120]];
 const WOOD:Rgb[]=[[139,90,43],[160,100,50],[101,67,33],[193,154,107],[120,72,40],[85,55,30],[205,133,63]];
 const WARM:Rgb[]=[[255,140,0],[230,120,30],[255,165,0],[255,105,180],[255,160,180],[255,192,203],[250,128,114],[255,215,0]];
-const CLOTHS:Record<string,Rgb>={olive:[85,107,47],teal:[0,128,128],forest:[34,100,50],lime:[150,230,40],lightBlue:[150,180,210],sky:[135,190,235],navy:[20,35,110],green:[30,150,60],blue:[30,70,200],red:[200,25,35],magenta:[190,20,120],purple:[110,40,160]};
+const CLOTHS:Record<string,Rgb>={olive:[85,107,47],teal:[0,128,128],forest:[34,100,50],lime:[150,230,40],lightBlue:[150,180,210],sky:[135,190,235],navy:[20,35,110],green:[30,150,60],blue:[30,70,200],red:[200,25,35],magenta:[205,30,60],purple:[110,40,160]};
 
 // Deterministic noise so the patches look like a sensor, not a flat fill.
 let seed=7;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
@@ -58,13 +58,21 @@ for(const name of ['olive','teal','forest','lime','lightBlue','sky','navy','gree
 const rgbSat=(c:Rgb)=>(Math.max(...c)-Math.min(...c))/Math.max(...c);
 
 test('a red cloth that wraps zero degrees is picked round the circle',()=>{
- const wrap=frame((x,y)=>{if(!inBox(x,y))return WALL;const t=((x+y)%6)/6;return t<.5?[200,25,60]:[205,40,20];});
+ const wrap=frame((x,y)=>{if(!inBox(x,y))return WALL;const t=((x+y)%6)/6;return t<.5?[200,25,45]:[205,35,25];});
  const r=mustPick(wrap),{centre,half}=r.range;
  assert.ok(centre>=340||centre<=15,`centre ${centre}`);assert.ok(half>=10&&half<=40);
- for(const c of [[200,25,60],[205,40,20],[200,25,35]] as Rgb[])assert.ok(match(c,r.range)>=.5,String(c));
+ for(const c of [[200,25,45],[205,35,25],[200,25,35]] as Rgb[])assert.ok(match(c,r.range)>=.5,String(c));
  assert.ok(match([30,150,60],r.range)<.1&&match([30,70,200],r.range)<.1);
- const mixed=frame((x,y)=>inBox(x,y)?(x%2?[190,20,120]:[210,20,40]):WALL),m=mustPick(mixed);
- assert.ok(match([190,20,120],m.range)>=.5&&match([210,20,40],m.range)>=.5,'a band across zero keeps both sides');
+ const mixed=frame((x,y)=>inBox(x,y)?(x%2?[205,30,60]:[205,25,35]):WALL),m=mustPick(mixed);
+ assert.ok(match([205,30,60],m.range)>=.5&&match([205,25,35],m.range)>=.5,'a band across zero keeps both sides');
+});
+
+const NEUTRAL:Rgb[]=[[0,0,0],[255,255,255],[128,128,128],[200,200,200],[240,240,238],[90,90,92],[30,30,30],[250,252,255]];
+for(const [name,c] of [['washed blue',[170,190,215]],['pastel green',[170,215,185]]] as [string,Rgb][])for(const noise of [3,6,10])test(`pick ${name} with noise ${noise}: nearly the whole cloth matches and nothing else does`,()=>{
+ const patch=frame((x,y)=>inBox(x,y)?shade(c,.6+.4*(.5+.5*Math.sin(x*.4+y*.25))):WALL,noise*2),r=mustPick(patch);
+ let n=0,hit=0;for(let y=BOX.y;y<BOX.y+BOX.h;y++)for(let x=BOX.x;x<BOX.x+BOX.w;x++){const i=(y*W+x)*4;n++;if(colourMatch(patch[i],patch[i+1],patch[i+2],'custom',.5,r.range)>=.5)hit++;}
+ assert.ok(hit/n>=.9,`${(hit/n*100).toFixed(0)}% matched ${JSON.stringify(r.range)}`);
+ for(const [label,set] of [['skin',SKINS],['wall',WALLS],['wood',WOOD],['warm',WARM],['neutral',NEUTRAL]] as const)for(const t of set)for(const k of [.6,1])assert.ok(match(shade(t,k),r.range)<.5,`${label} ${t} x${k}: ${match(shade(t,k),r.range).toFixed(2)} ${JSON.stringify(r.range)}`);
 });
 
 test('range shape: half width, floors and clamps',()=>{
@@ -86,7 +94,7 @@ test('failures: skin, grey, white, black and an unclear box say why',()=>{
  const patchwork=frame((x,y)=>inBox(x,y)?([CLOTHS.red,CLOTHS.blue,CLOTHS.green,CLOTHS.magenta] as Rgb[])[(x>>2)%4]:WALL);
  assert.equal(why(patchwork),'unclear','many colours at once');
  assert.equal(why(frame((x,y)=>inBox(x,y)?[235,170,140]:WALL)),'skin','salmon pink reads as skin');
- assert.equal(why(frame((x,y)=>inBox(x,y)?[255,140,0]:WALL)),'ok','a vivid orange cloth is not skin');
+ assert.equal(why(frame((x,y)=>inBox(x,y)?[240,120,20]:WALL)),'skin','an orange whose range would eat skin tones is refused');
  const half=frame((x,y)=>inBox(x,y)?(y<BOX.y+BOX.h*.3?SKIN:CLOTHS.teal):WALL);
  assert.equal(why(half),'ok','a third skin, the rest cloth still picks the cloth from the kept pixels');
  assert.ok(match(SKIN,(mustPick(half)).range)<.1);
@@ -114,13 +122,14 @@ test('plate overlap warns when the room has the colour',()=>{
 });
 
 test('pick texts and notes',()=>{
- const t=(reason:'unclear'|'skin'|'grey')=>pickText({ok:false,reason});
+ const t=(reason:'unclear'|'skin'|'grey'|'busy')=>pickText({ok:false,reason});
  assert.equal(t('unclear'),"Couldn't see one clear colour in the box. Fill the box with the cloth.");
- assert.equal(t('skin'),'That looks like skin. Hold the cloth closer.');
+ assert.equal(t('skin'),'That looks like skin or a bare wall. Fill the box with the cloth.');
  assert.equal(t('grey'),'That cloth is too grey to key. Use a strongly coloured one.');
  const range=mustPickRange(CLOTHS.teal),stats={kept:1,sat:.9,val:.7,spread:3,faint:false};
  assert.equal(pickText({ok:true,range,stats}),'Cloth colour picked');
  assert.equal(pickText({ok:true,range,stats:{...stats,faint:true}}),'Colour looks faint. Add light in front of you.');
+ assert.equal(t('busy'),'Finish the room capture, then pick again.');
  assert.equal(pickNote(undefined),'');assert.equal(pickNote({state:'failed',reason:'skin'}),t('skin'));
  assert.equal(pickNote({state:'done',warn:'Parts of your room are this colour too.'}),'Cloth colour picked. Parts of your room are this colour too.');
  assert.equal(pickLabel(0,{state:'countdown'},0),'Hold your cloth in the box… 3');assert.equal(pickLabel(2100,{state:'countdown'},0),'Hold your cloth in the box… 1');

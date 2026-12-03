@@ -172,20 +172,24 @@ export function isSkinLike(r:number,g:number,b:number):boolean{
  return h<=50&&s>=.1&&s<=.68&&v>.2;
 }
 
+const SKIN_REFS:[number,number,number][]=[[255,224,189],[255,205,148],[241,194,125],[234,192,134],[224,172,105],[224,172,150],[205,133,63],[198,134,66],[160,107,70],[141,85,36],[112,76,57],[90,60,40],[60,40,30],[214,130,100],[224,150,120],[235,175,150],[214,120,92]];
+const eatsSkin=(range:ColourRange)=>SKIN_REFS.some(c=>[.6,1].some(k=>rangeMatch(c[0]*k,c[1]*k,c[2]*k,range,.75)>=.5));
+
 export interface PickBox {x:number;y:number;w:number;h:number}
-export const PICK_COUNTDOWN_MS=3000,PICK_FRAMES=5,PICK_FRAME_GAP_MS=60,PICK_DONE_MS=1200,PICK_FAIL_MS=3000;
+export const PICK_INFO_MS=8000,PICK_COUNTDOWN_MS=3000,PICK_FRAMES=5,PICK_FRAME_GAP_MS=60,PICK_DONE_MS=1200,PICK_FAIL_MS=3000;
 export const PICK_SKIN_OVERLAP=.03,PICK_PLATE_OVERLAP=.03,PICK_MIN_KEPT=.35,PICK_MIN_SAT=.18,PICK_FAINT_SAT=.3;
 /** The centred square-ish box the cloth is held in, as a share of the frame. */
 export const pickBox=(w:number,h:number):PickBox=>{const bw=Math.round(w*.3),bh=Math.round(h*.38);return {x:Math.round((w-bw)/2),y:Math.round((h-bh)/2),w:bw,h:bh};};
 
-export type PickReason='unclear'|'skin'|'grey';
+export type PickReason='unclear'|'skin'|'grey'|'busy';
 export interface PickStats {kept:number;sat:number;val:number;spread:number;faint:boolean}
 export type PickResult={ok:true;range:ColourRange;stats:PickStats}|{ok:false;reason:PickReason};
 export interface PickInfo {state:'countdown'|'sampling'|'done'|'failed';reason?:PickReason;warn?:string}
 export const PICK_TEXT:Record<PickReason,string>={
  unclear:"Couldn't see one clear colour in the box. Fill the box with the cloth.",
- skin:'That looks like skin. Hold the cloth closer.',
+ skin:'That looks like skin or a bare wall. Fill the box with the cloth.',
  grey:'That cloth is too grey to key. Use a strongly coloured one.',
+ busy:'Finish the room capture, then pick again.',
 };
 export const PICK_FAINT_TEXT='Colour looks faint. Add light in front of you.';
 export const PICK_ROOM_TEXT='Parts of your room are this colour too.';
@@ -232,8 +236,9 @@ export function pickCloth(rgba:ArrayLike<number>,w:number,h:number,box:PickBox):
  const spread=percentile(sorted(off.map(o=>Math.abs(o-med))),.9),centre=wrap360(mean+med);
  if(spread>45)return {ok:false,reason:'unclear'};
  if((centre<=55||centre>=345)&&medSat<=.7)return {ok:false,reason:'skin'};
- const warm=centre>=300||centre<=60,floor=warm?Math.min(.65,Math.max(.4,percentile(sat,.1)*.8)):Math.min(.45,Math.max(.18,percentile(sat,.1)*.55));
- const range:ColourRange={centre:Math.round(centre*10)/10,half:Math.min(40,Math.max(10,spread+6)),sat:floor,satMin:Math.max(.15,floor-.06),val:Math.min(.2,Math.max(.08,percentile(val,.05)*.6))};
+ const p10=percentile(sat,.1),warm=centre>=300||centre<=60,floor=warm?Math.min(.65,Math.max(.4,p10*.8)):Math.min(.45,Math.max(.1,Math.min(p10*.55,p10-.1)));
+ const range:ColourRange={centre:Math.round(centre*10)/10,half:Math.min(40,Math.max(10,spread+6)),sat:floor,satMin:Math.max(warm?.15:.08,floor-.06),val:Math.min(.2,Math.max(.08,percentile(val,.05)*.6))};
+ if(eatsSkin(range))return {ok:false,reason:'skin'};
  return {ok:true,range,stats:{kept,sat:medSat,val:percentile(val,.5),spread,faint:medSat<PICK_FAINT_SAT}};
 }
 

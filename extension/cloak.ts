@@ -1,4 +1,4 @@
-import {CLOAK_COUNTDOWN_MS,CLOAK_FRAMES,CLOAK_WIDTH,PICK_COUNTDOWN_MS,PICK_FRAMES,PICK_FRAME_GAP_MS,PICK_PLATE_OVERLAP,PICK_ROOM_TEXT,PICK_FAINT_TEXT,PICK_SKIN_OVERLAP,captureLabel,cloakMask,medianFrames,pickBox,pickCloth,pickLabel,plateOverlap,personRegions,resampleAlpha,skinOverlap,type CloakColour,type CloakState,type ColourRange,type PickInfo,type PickResult,type Regions} from './cloak-math';
+import {CLOAK_COUNTDOWN_MS,CLOAK_FRAMES,CLOAK_WIDTH,PICK_COUNTDOWN_MS,PICK_INFO_MS,PICK_FRAMES,PICK_FRAME_GAP_MS,PICK_PLATE_OVERLAP,PICK_ROOM_TEXT,PICK_FAINT_TEXT,PICK_SKIN_OVERLAP,captureLabel,cloakMask,medianFrames,pickBox,pickCloth,pickLabel,plateOverlap,personRegions,resampleAlpha,skinOverlap,type CloakColour,type CloakState,type ColourRange,type PickInfo,type PickResult,type Regions} from './cloak-math';
 
 export interface PersonAlpha {data:Uint8ClampedArray;mw:number;mh:number;version:number}
 interface Room {w:number;h:number;full:HTMLCanvasElement;small:Uint8ClampedArray}
@@ -99,6 +99,14 @@ export class Cloak {
  }
 
  get pick():PickInfo|undefined{return this.pk?.info;}
+ /** The pick state for the status line: dropped 8 s after it finishes, or once the colour is no longer the picked one. */
+ pickInfo(now:number,colour:CloakColour):PickInfo|undefined{
+  const k=this.pk;if(!k)return undefined;
+  const fin=k.info.state==='done'||k.info.state==='failed';
+  if(fin&&now-k.end>PICK_INFO_MS||k.info.state==='done'&&colour!=='custom')return undefined;
+  return k.info;
+ }
+ pickBusy(now:number){this.pk={at:now,frames:[],last:0,info:{state:'failed',reason:'busy'},end:now,range:null};}
  pickBegin(now:number){this.pk={at:now,frames:[],last:0,info:{state:'countdown'},end:0,range:null};}
  /** Advances a pick: after the countdown it takes a few raw frames, medians them, and reads the centre box. Returns the result once, on the frame it finishes. */
  pickStep(video:HTMLVideoElement,w:number,h:number,now:number,person:PersonAlpha|null,sensitivity:number):PickResult|null{
@@ -130,7 +138,7 @@ export class Cloak {
   if(k.info.state==='countdown'||k.info.state==='sampling'){
    const b=pickBox(w,h);c.save();c.lineWidth=Math.max(2,h*.008);c.strokeStyle='#fff';c.setLineDash([h*.03,h*.02]);c.beginPath();c.roundRect(b.x,b.y,b.w,b.h,h*.015);c.stroke();c.restore();
   }
-  pill(c,text,w,h,h*.12,h*.07);
+  pill(c,text,w,h,k.info.reason==='busy'?h*.24:h*.12,h*.07);
  }
 }
 /** A rounded label centred at `cy`, shrunk to fit the frame width. Drawn on the outgoing frame, never mirrored. */
