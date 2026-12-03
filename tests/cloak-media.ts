@@ -75,10 +75,23 @@ export function y4m(frames:Uint8Array[],fps=FPS):Buffer{
  return Buffer.concat(parts);
 }
 
-/** `roomSeconds` of the empty room, then the person for `personSeconds`. The file loops, so the room phase comes round again. */
-export function video(scene:Scene,roomSeconds=7,personSeconds=9){
+export interface VideoOptions {hold?:'cloth'|'face';holdSeconds?:number;dim?:number}
+/** The person stands still with the cloth held flat in the centre box (or with their face filling it), shaded the same way as the moving cloth. */
+export function holdFrame(base:Uint8Array,t:number,scene:Scene,kind:'cloth'|'face'){
+ const f=personFrame(base,0,scene).frame,put=(x:number,y:number,c:Rgb,k=1)=>{const i=(y*W+x)*3;f[i]=clamp(c[0]*k);f[i+1]=clamp(c[1]*k);f[i+2]=clamp(c[2]*k);};
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  if(kind==='cloth'&&x>=150&&x<330&&y>=95&&y<265)put(x,y,scene.cloth,clothShade(x+40,y,0)*(.95+.05*Math.sin(t)));
+  if(kind==='face'&&inEllipse(x,y,240,180,125,115))put(x,y,scene.skin,.85+hash(x,y)*.04);
+ }
+ return f;
+}
+const dimmed=(f:Uint8Array,k:number)=>f.map(v=>v*k);
+
+/** `roomSeconds` of the empty room, then the person for `personSeconds`, then optionally `holdSeconds` with the cloth (or a face) in the centre box. The file loops, so the room phase comes round again. `dim` scales every pixel to simulate a dark room. */
+export function video(scene:Scene,roomSeconds=7,personSeconds=9,{hold,holdSeconds=8,dim=1}:VideoOptions={}){
  const base=room(),frames:Uint8Array[]=[];
  for(let i=0;i<roomSeconds*FPS;i++)frames.push(base);
  for(let i=0;i<personSeconds*FPS;i++)frames.push(personFrame(base,i/FPS,scene).frame);
- return y4m(frames);
+ if(hold)for(let i=0;i<holdSeconds*FPS;i++)frames.push(holdFrame(base,i/FPS,scene,hold));
+ return y4m(dim===1?frames:frames.map(f=>dimmed(f,dim)));
 }

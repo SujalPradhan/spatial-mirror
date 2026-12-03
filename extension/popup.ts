@@ -1,5 +1,5 @@
-import {ASSET_KEY,ASSET_MAX,type VisorAssets,BACKGROUNDS,BACKGROUND_LABELS,LAYOUTS,LAYOUT_LABELS,COLOURS,SLIDE_COUNT,DEFAULT_CONFIG,IDLE_STATUS,statusText,type InkConfig,type InkStatus} from './protocol';
-import {CLOAK_COLOURS,CLOAK_LABELS,cloakStatusText,type CloakColour} from './cloak-math';
+import {ASSET_KEY,ASSET_MAX,CUSTOM_KEY,type VisorAssets,BACKGROUNDS,BACKGROUND_LABELS,LAYOUTS,LAYOUT_LABELS,COLOURS,SLIDE_COUNT,DEFAULT_CONFIG,IDLE_STATUS,statusText,type InkConfig,type InkStatus} from './protocol';
+import {CLOAK_CHOICES,CLOAK_LABELS,LIGHT_TEXT,cloakStatusText,hsvCss,pickNote,type CloakColour} from './cloak-math';
 
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 let config:InkConfig=DEFAULT_CONFIG;
@@ -13,14 +13,15 @@ function render(){
  $<HTMLInputElement>('volume').value=String(Math.round(config.videoVolume*100));$<HTMLInputElement>('duck').checked=config.duck;$<HTMLInputElement>('hear').checked=config.hear;$<HTMLInputElement>('palm').checked=config.palm;$<HTMLInputElement>('teleport').checked=config.teleport;$<HTMLInputElement>('teleport-leave').checked=config.teleportLeave;$('leave-row').hidden=!config.teleport;
  $<HTMLInputElement>('visor').checked=config.visor;$<HTMLInputElement>('visor-debug').checked=config.visorDebug;$('visor-row').hidden=!config.visor;
  if(document.activeElement!==$('visor-phrase'))$<HTMLInputElement>('visor-phrase').value=config.visorPhrase;
- $<HTMLInputElement>('cloak').checked=config.cloak;$('cloak-row').hidden=!config.cloak;$<HTMLSelectElement>('cloak-colour').value=config.cloakColour;$<HTMLInputElement>('cloak-sens').value=String(Math.round(config.cloakSensitivity*100));
+ $<HTMLInputElement>('cloak').checked=config.cloak;$('cloak-row').hidden=!config.cloak;$<HTMLSelectElement>('cloak-colour').value=config.cloakColour;$<HTMLOptionElement>('cloak-custom').disabled=!config.cloakCustom;const sw=$('cloak-swatch'),cu=config.cloakCustom;sw.hidden=!cu;if(cu)sw.style.background=hsvCss(cu.centre,Math.min(1,cu.sat+.3),.75);$<HTMLInputElement>('cloak-sens').value=String(Math.round(config.cloakSensitivity*100));
  for(const b of $('swatches').children)b.setAttribute('aria-checked',String((b as HTMLElement).dataset.colour===config.colour));
 }
-for(const c of CLOAK_COLOURS){const o=document.createElement('option');o.value=c;o.textContent=CLOAK_LABELS[c];$('cloak-colour').appendChild(o);}
+for(const c of CLOAK_CHOICES){const o=document.createElement('option');o.value=c;if(c==='custom')o.id='cloak-custom';o.textContent=CLOAK_LABELS[c];$('cloak-colour').appendChild(o);}
 $<HTMLInputElement>('cloak').onchange=e=>save({cloak:(e.target as HTMLInputElement).checked});
 $<HTMLSelectElement>('cloak-colour').onchange=e=>save({cloakColour:(e.target as HTMLSelectElement).value as CloakColour});
 $<HTMLInputElement>('cloak-sens').oninput=e=>save({cloakSensitivity:Number((e.target as HTMLInputElement).value)/100});
 $('cloak-capture').onclick=()=>void save({cloakCapture:Date.now()});
+$('cloak-pick').onclick=()=>void save({cloakPick:Date.now()});
 for(const colour of COLOURS){
  const b=document.createElement('button');b.type='button';b.dataset.colour=colour;b.style.background=colour;b.setAttribute('role','radio');b.setAttribute('aria-label',colour);
  b.onclick=()=>save({colour});$('swatches').appendChild(b);
@@ -69,15 +70,17 @@ const step=(d:number)=>save({slide:(config.slide+d+SLIDE_COUNT)%SLIDE_COUNT});
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 $('clear').onclick=()=>save({clearAt:Date.now()});
 async function poll(){
- let text='Open a call tab',cloak:InkStatus['cloak'];
+ let text='Open a call tab',cloak:InkStatus['cloak'],pick:InkStatus['pick'],light:InkStatus['light'];
  try{
   const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
   const reply:{status:InkStatus;ink:boolean}|undefined=tab?.id===undefined?undefined:await chrome.tabs.sendMessage(tab.id,{type:'status'});
-  if(reply){text=statusText(reply.status??IDLE_STATUS,config.ink);cloak=reply.status?.cloak;}
+  if(reply){text=statusText(reply.status??IDLE_STATUS,config.ink);cloak=reply.status?.cloak;pick=reply.status?.pick;light=reply.status?.light;}
  }catch{}
  $('status').textContent=text;
- $('cloak-note').textContent=cloakStatusText(cloak);$('cloak-capture').textContent=cloak==='ready'?'Recapture':'Capture empty room';
+ $('cloak-note').textContent=cloakStatusText(cloak);$('pick-note').textContent=pickNote(pick);
+ const lt=light&&light!=='ok'?LIGHT_TEXT[light]:'';$('light-note').textContent=lt;$('light-note').hidden=!lt;$('cloak-capture').textContent=cloak==='ready'?'Recapture':'Capture empty room';
 }
-chrome.storage.session.get('config').then(s=>{config={...DEFAULT_CONFIG,...s.config};render();});
-chrome.storage.onChanged.addListener((c,area)=>{if(area==='session'&&c.config){config={...DEFAULT_CONFIG,...c.config.newValue};render();}});
+const withSaved=async(c:InkConfig):Promise<InkConfig>=>{try{const saved=(await chrome.storage.local.get(CUSTOM_KEY))[CUSTOM_KEY];return saved&&!c.cloakCustom?{...c,cloakCustom:saved}:c;}catch{return c;}};
+chrome.storage.session.get('config').then(async s=>{config=await withSaved({...DEFAULT_CONFIG,...s.config});render();});
+chrome.storage.onChanged.addListener(async(c,area)=>{if(area==='session'&&c.config){config=await withSaved({...DEFAULT_CONFIG,...c.config.newValue});render();}});
 poll();setInterval(poll,500);

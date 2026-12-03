@@ -10,6 +10,7 @@ import {drawDebug,drawHold,type DebugInfo} from './visor-debug';
 import {drawBeam,drawCaption,drawScene,drawVisor} from './visor-scene';
 import {drawSlide} from './slides';
 import {Cloak} from './cloak';
+import {LightWatch} from './light';
 import {cloakStatus} from './cloak-math';
 import {Pill,Share} from './share';
 import {mixer} from './mix';
@@ -70,14 +71,26 @@ const share=new Share(),pill=new Pill();
 let prevBackground:Background='off';
 /** What is drawn: screen mode shows the previous background until a share is actually playing. */
 const effective=():Background=>config.background==='screen'&&!share.live?prevBackground:config.background;
-let aspect=4/3,capSeen:number|null=null;
+let aspect=4/3,capSeen:number|null=null,pickSeen:number|null=null;
+const light=new LightWatch();
 /** The camera with the cloak applied when it is on and has a stored room and a person mask; otherwise the untouched video. */
 function cloakView(p:Pipe,w:number,h:number,now:number):CanvasImageSource{
  const c=p.cloak;
  if(!c||!config.cloak)return p.video;
  c.step(p.video,w,h,now);
- if(!maskImage||!maskCanvas)return p.video;
- return c.apply(p.video,w,h,{data:maskImage.data,mw:maskImage.width,mh:maskImage.height,version:seg.count},config.cloakColour,config.cloakSensitivity)??p.video;
+ const person=maskImage&&maskCanvas?{data:maskImage.data,mw:maskImage.width,mh:maskImage.height,version:seg.count}:null;
+ const was=c.pick?.state,picked=c.pickStep(p.video,w,h,now,person,config.cloakSensitivity);
+ if(c.pick?.state!==was&&p===feeder)publish();
+ if(picked?.ok&&p===feeder){config={...config,cloakColour:'custom',cloakCustom:picked.range};toContent({t:'cloak-picked',range:picked.range});}
+ if(!person)return p.video;
+ return c.apply(p.video,w,h,person,config.cloakColour,config.cloakSensitivity,config.cloakCustom)??p.video;
+}
+function startPick(){const now=performance.now();for(const p of pipes){p.cloak??=new Cloak();if(p.cloak.phase(now)==='idle')p.cloak.pickBegin(now);}publish();}
+/** The light check runs on the camera the tracker reads, whatever the cloak is doing. */
+function watchLight(p:Pipe,w:number,h:number,now:number){
+ if(p!==feeder)return;
+ const c=p.cloak,on=config.cloak&&!!c?.hasRoom&&!!maskImage&&!!maskCanvas;
+ if(light.update({video:p.video,w,h,now,person:on?{data:maskImage!.data,mw:maskImage!.width,mh:maskImage!.height}:null,room:c?.roomCanvas??null,cloak:on?{colour:config.cloakColour,sensitivity:config.cloakSensitivity,custom:config.cloakCustom}:null}))publish();
 }
 function startCapture(){const now=performance.now();for(const p of pipes){p.cloak??=new Cloak();p.cloak.begin(now);}publish();}
 function cloakState(){
@@ -246,7 +259,7 @@ function setMask(bytes:Uint8Array,mw:number,mh:number){
 }
 let lastPublished='',configSeen=false;
 function publish(){
- const status:InkStatus={tracker:link.state,hand:ctl.cursor!==null,fps:Math.round(link.fps),ms:Math.round(link.ms),seg:seg.state,segMs:Math.round(seg.ms),share:share.live,cloak:cloakState()};
+ const status:InkStatus={tracker:link.state,hand:ctl.cursor!==null,fps:Math.round(link.fps),ms:Math.round(link.ms),seg:seg.state,segMs:Math.round(seg.ms),share:share.live,cloak:cloakState(),pick:config.cloak?feeder?.cloak?.pick:undefined,light:light.state};
  const json=JSON.stringify(status);if(json===lastPublished)return;lastPublished=json;toContent({t:'status',status});
 }
 function applyConfig(next:InkConfig){
@@ -260,6 +273,7 @@ function applyConfig(next:InkConfig){
  if(!config.cloak)for(const p of pipes)p.cloak?.abort();
  if(toggleSeen===null)toggleSeen=config.visorToggle;else if(config.visorToggle!==toggleSeen){toggleSeen=config.visorToggle;toggleVisorByHand(performance.now());}
  if(capSeen===null)capSeen=config.cloakCapture;else if(config.cloakCapture!==capSeen){capSeen=config.cloakCapture;if(config.cloak)startCapture();}
+ if(pickSeen===null)pickSeen=config.cloakPick;else if(config.cloakPick!==pickSeen){pickSeen=config.cloakPick;if(config.cloak)startPick();}
  if(!needMask())clearMask();else if(seg.state==='failed'&&config.background!=='screen'){config.background='off';patchConfig({background:'off'});}
  if(config.background!=='screen'&&share.track)share.stop(false);
  syncShare();
@@ -279,11 +293,12 @@ function drawFrame(p:Pipe){
  const bg=effective();
  syncHead(now);
  p.view=cloakView(p,w,h,now);
+ watchLight(p,w,h,now);
  if(maskCanvas&&!noComposite&&config.teleport&&p.frames++%3===0)updatePlate(p,w,h);
  if(bg==='screen')screenFrame(p,w,h);
  else if(maskCanvas&&!noComposite&&(bg!=='off'||teleporting(now)||sceneOn()))composite(p,w,h);
  else{camera(ctx,p.view,w,h);if(sceneOn()&&!maskCanvas)visorFx(ctx,w,h,now);}
- if(p.cloak&&config.cloak)p.cloak.overlay(ctx,w,h,now);
+ if(config.cloak){p.cloak?.overlay(ctx,w,h,now);p.cloak?.pickOverlay(ctx,w,h,now);light.overlay(ctx,w,h);}
  visorHud(ctx,w,h);
  if(!config.ink)return;
  board.prune(now);
@@ -507,5 +522,5 @@ if(testing)(window as any).__smInk={
  pill:()=>document.querySelector('[data-sm-ink-pill]')!==null,
  live:()=>{synthetic=false;},
  debug:()=>({at:dbg.at,aspect:dbg.aspect,hands:dbg.hands,box:vis.latest,track:track.get(),mask:maskImage&&maskCanvas?{w:maskCanvas.width,h:maskCanvas.height,a:Array.from({length:maskCanvas.width*maskCanvas.height},(_,i)=>maskImage!.data[i*4+3])}:null,seg:seg.state,tracker:link.state}),
- state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{manual,progress:vinfo.progress,reads:vinfo.hands.map(x=>x.read.kind??x.read.why),on:vis.on,place:vis.place,box:track.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent,cloak:{status:cloakState(),ms:feeder?.cloak?.ms??0,room:!!feeder?.cloak?.hasRoom}}),
+ state:()=>({view:{...view.current(performance.now())},strokes:board.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share.live,label:share.label,file:share.isFile,playing:share.playing,time:share.video?.currentTime??0,duration:share.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{manual,progress:vinfo.progress,reads:vinfo.hands.map(x=>x.read.kind??x.read.why),on:vis.on,place:vis.place,box:track.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent,cloak:{status:cloakState(),pick:feeder?.cloak?.pick,light:light.state,ms:feeder?.cloak?.ms??0,room:!!feeder?.cloak?.hasRoom}}),
 };

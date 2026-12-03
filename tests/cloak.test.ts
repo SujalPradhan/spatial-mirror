@@ -1,13 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {CLOAK_COLOURS,CLOAK_PRESETS,GROW_R,backgroundDiff,captureLabel,cleanMask,cloakActive,cloakStatus,cloakStatusText,colourMatch,dilate,erode,grow,medianFrames,open,close,personRegions,resampleAlpha,rgbToHsv,type CloakColour,type CloakState} from '../extension/cloak-math';
+import {CLOAK_COLOURS,CLOAK_PRESETS,GROW_R,backgroundDiff,captureLabel,cleanMask,cloakActive,cloakStatus,cloakStatusText,colourMatch,dilate,erode,grow,medianFrames,open,close,personRegions,resampleAlpha,rgbToHsv,type CloakPreset,type CloakState} from '../extension/cloak-math';
 import {DEFAULT_CONFIG} from '../extension/protocol';
 
 type Rgb=[number,number,number];
 const shade=(c:Rgb,k:number):Rgb=>[c[0]*k,c[1]*k,c[2]*k];
 const toward=(c:Rgb,t:Rgb,k:number):Rgb=>[c[0]+(t[0]-c[0])*k,c[1]+(t[1]-c[1])*k,c[2]+(t[2]-c[2])*k];
-const CLOTH:Record<CloakColour,Rgb>={green:[30,150,60],blue:[30,70,200],red:[200,25,35]};
-const match=(c:Rgb,colour:CloakColour,s?:number)=>colourMatch(c[0],c[1],c[2],colour,s);
+const CLOTH:Record<CloakPreset,Rgb>={green:[30,150,60],blue:[30,70,200],red:[200,25,35]};
+const match=(c:Rgb,colour:CloakPreset,s?:number)=>colourMatch(c[0],c[1],c[2],colour,s);
 const SENS=[0,.25,.5,.75,1];
 
 test('hue and saturation come out right for pure and grey pixels',()=>{
