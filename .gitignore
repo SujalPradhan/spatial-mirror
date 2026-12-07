@@ -8,3 +8,4 @@ reports/
 .venv-tracking/
 __pycache__/
 dist-extension/
+dist-mark/

@@ -1,0 +1,21 @@
+import {build} from 'esbuild';
+import {cp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),out=process.env.MARK_OUT||path.join(root,'dist-mark','mark'),at=(...p)=>path.join(root,...p);
+const host=new URL(process.env.MARK_HOST||'https://spatial-mirror.pages.dev').origin;
+await rm(out,{recursive:true,force:true});await mkdir(out,{recursive:true});
+const common={bundle:true,format:'iife',target:'chrome120',platform:'browser',minify:true,legalComments:'none',logLevel:'warning',define:{__MARK__:'true'}};
+await build({...common,entryPoints:{page:at('mark/page.ts')},outdir:out,banner:{js:'(function(__markHost){'},footer:{js:'})'}});
+await build({...common,entryPoints:{tracker:at('extension/tracker.ts')},outdir:out});
+await cp(at('extension/tracker.html'),path.join(out,'tracker.html'));
+await cp(at('public/models/hand_landmarker.task'),path.join(out,'hand_landmarker.task'));
+await cp(at('extension/models'),path.join(out,'models'),{recursive:true});
+await mkdir(path.join(out,'wasm'));
+for(const f of ['vision_wasm_internal.js','vision_wasm_internal.wasm','vision_wasm_nosimd_internal.js','vision_wasm_nosimd_internal.wasm'])await cp(at('public/vendor/mediapipe/wasm',f),path.join(out,'wasm',f));
+await cp(at('public/vendor/mediapipe/LICENSE.txt'),path.join(out,'wasm','LICENSE.txt'));
+const url='javascript:'+(await readFile(at('mark/loader.js'),'utf8')).trim().replaceAll('__HOST__',host);
+if(/[\n%#]/.test(url)||url.length>2000)throw new Error('loader must be one line, without % or #, under 2 KB');
+await writeFile(path.join(out,'..','bookmark.txt'),url+'\n');
+console.log('built',out,'host',host,'bookmark',url.length,'bytes');
