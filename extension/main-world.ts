@@ -16,6 +16,7 @@ import {Pill,Share} from './share';
 import {mixer} from './mix';
 import {ASSET_MAX,BACKGROUNDS,BACKGROUND_LABELS,COLOURS,DEFAULT_CONFIG,NS,PRESENTER_MS,SLIDE_COUNT,type Background,type Presenter,type InkConfig,type Layout,type InkStatus,type SegState,type TrackerState} from './protocol';
 
+declare const __MARK__:boolean,__markHost:string;
 const FRAME_W=320,SEND_MS=50,STALL_MS=3000;
 const testing=location.hostname==='localhost';
 const board=new InkBoard(),ctl=new InkController(board),gestures=new GestureTracker(),style=new StyleGestures(),swipe=new SwipeDetector(),view=new SlideView();
@@ -38,7 +39,7 @@ function startTracker(){
 function findFrame(){
  const frame=document.querySelector<HTMLIFrameElement>('iframe[data-sm-ink]');
  if(!frame||!frame.contentWindow)return null;
- try{const url=new URL(frame.src);if(url.protocol!=='chrome-extension:')return null;link.origin=url.origin;}catch{return null;}
+ try{const url=new URL(frame.src);if(__MARK__?url.origin!==__markHost:url.protocol!=='chrome-extension:')return null;link.origin=url.origin;}catch{return null;}
  return frame;
 }
 window.addEventListener('message',e=>{

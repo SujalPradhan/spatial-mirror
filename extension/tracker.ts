@@ -2,17 +2,18 @@ import {FilesetResolver,HandLandmarker,ImageSegmenter} from '@mediapipe/tasks-vi
 import {NS} from './protocol';
 
 let token='',detector:HandLandmarker|null=null,segmenter:ImageSegmenter|null=null,segLoading=false,lastTs=0,files:Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>|null=null;
+const asset=(path:string)=>new URL(path,location.href).href;
 const post=(msg:object,transfer:Transferable[]=[])=>parent.postMessage({ns:NS,token,...msg},'*',transfer);
 async function load(){
  try{
-  files=await FilesetResolver.forVisionTasks(chrome.runtime.getURL('wasm'));
-  detector=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:chrome.runtime.getURL('hand_landmarker.task'),delegate:'CPU'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.6,minHandPresenceConfidence:.6,minTrackingConfidence:.6});
+  files=await FilesetResolver.forVisionTasks(asset('wasm'));
+  detector=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:asset('hand_landmarker.task'),delegate:'CPU'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.6,minHandPresenceConfidence:.6,minTrackingConfidence:.6});
   post({t:'ready'});
  }catch(error){post({t:'error',message:String(error)});}
 }
 async function loadSegmenter(){
  if(segmenter||segLoading||!files)return;segLoading=true;
- try{segmenter=await ImageSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:chrome.runtime.getURL('models/selfie_segmenter.tflite'),delegate:'CPU'},runningMode:'VIDEO',outputConfidenceMasks:true,outputCategoryMask:false});}
+ try{segmenter=await ImageSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:asset('models/selfie_segmenter.tflite'),delegate:'CPU'},runningMode:'VIDEO',outputConfidenceMasks:true,outputCategoryMask:false});}
  catch(error){post({t:'seg-error',message:String(error)});return;}
  segLoading=false;
 }
