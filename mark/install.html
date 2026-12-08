@@ -24,6 +24,10 @@ dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px}
 dt{font-weight:700}
 dd{margin:0;color:var(--dim)}
 small{color:var(--dim)}
+table{width:100%;margin-top:12px;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:600}
+td:not(:first-child),th:not(:first-child){text-align:right}
 </style>
 <main>
  <header>
@@ -55,6 +59,26 @@ small{color:var(--dim)}
    <dt>Background</dt><dd>Blur, slides or a shared screen behind you.</dd>
   </dl>
   <p style="margin-top:12px">Each effect loads only when you add it. With none added, your camera goes out as it is.</p>
+ </section>
+ <section class="card">
+  <h2>Performance</h2>
+  <p>Measured on an M-series Mac in Chrome, 10 seconds per row after warm-up, with a 480x360 test camera. CPU is the share of one core used by the whole browser.</p>
+  <table>
+   <thead><tr><th>Effects on</th><th>Frame rate</th><th>CPU</th><th>Download</th></tr></thead>
+   <tbody>
+    <tr><td>None</td><td>29 fps</td><td>23%</td><td>0 MB</td></tr>
+    <tr><td>Ink</td><td>29 fps</td><td>47%</td><td>21 MB</td></tr>
+    <tr><td>Teleport</td><td>28 fps</td><td>47%</td><td>34 MB</td></tr>
+    <tr><td>Visor look</td><td>29 fps</td><td>47%</td><td>34 MB</td></tr>
+    <tr><td>Cloak</td><td>29 fps</td><td>40%</td><td>14 MB</td></tr>
+    <tr><td>Blur</td><td>29 fps</td><td>47%</td><td>14 MB</td></tr>
+    <tr><td>Slides</td><td>29 fps</td><td>47%</td><td>14 MB</td></tr>
+    <tr><td>Ink + blur</td><td>29 fps</td><td>47%</td><td>34 MB</td></tr>
+    <tr><td>Ink + cloak</td><td>29 fps</td><td>46%</td><td>34 MB</td></tr>
+    <tr><td>All five</td><td>28 fps</td><td>48%</td><td>34 MB</td></tr>
+   </tbody>
+  </table>
+  <p style="margin-top:12px">Most of the cost is hand and body tracking, shared between effects, so adding more barely adds load. Downloads happen once and are cached. GPU load is not measured: the models run on the CPU. A 720p webcam will cost more than the test camera.</p>
  </section>
  <section>
   <h2>Good to know</h2>
