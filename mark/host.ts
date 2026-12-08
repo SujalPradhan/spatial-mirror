@@ -1,4 +1,5 @@
 import type {ColourRange} from '../extension/cloak-math';
+import {fx,type FxName} from '../extension/fx';
 import {ASSET_KEY,CUSTOM_KEY,DEFAULT_CONFIG,IDLE_STATUS,NS,type InkConfig,type InkStatus,type VisorAssets} from '../extension/protocol';
 
 declare const __markHost:string;
@@ -9,7 +10,7 @@ export const keep=(key:string,value:unknown)=>{try{localStorage.setItem(P+key,JS
 export const recall=load;
 
 const saved=load<ColourRange>(CUSTOM_KEY);
-const first={...DEFAULT_CONFIG,...load<Partial<InkConfig>>('config'),teleportLeave:false};
+const first={...DEFAULT_CONFIG,ink:false,...load<Partial<InkConfig>>('config'),teleportLeave:false};
 export const store={
  config:(saved&&!first.cloakCustom?{...first,cloakCustom:saved}:first) as InkConfig,
  status:IDLE_STATUS as InkStatus,
@@ -37,9 +38,30 @@ function ensureTracker(){
  }
  window.postMessage({ns:NS,t:'tracker-added'},location.origin);
 }
+function dropTracker(){document.querySelector('iframe[data-sm-ink]')?.remove();}
+let policy:{createScript:(s:string)=>string}|null|undefined;
+const modules=new Map<string,Promise<void>>();
+/** One effect's code, fetched and run the way the bookmark runs the page script. */
+function loadModule(name:FxName){
+ let job=modules.get(name);
+ if(!job){
+  job=(async()=>{
+   const text=await(await fetch(`${__markHost}/mark/fx-${name}.js`,{cache:'no-cache'})).text();
+   if(policy===undefined){const tt=(window as any).trustedTypes;policy=tt?tt.createPolicy('smfx'+Date.now().toString(36)+Math.random().toString(36).slice(2),{createScript:(x:string)=>x}):null;}
+   const run=(0,eval)((policy?policy.createScript(text):text) as string) as (register:(m:any)=>void)=>void;
+   run(m=>{(fx as Record<string,unknown>)[name]=m;});
+  })();
+  modules.set(name,job);
+ }
+ return job;
+}
+export const suspend=()=>{dropTracker();window.postMessage({ns:NS,t:'suspend'},location.origin);};
+export const resume=()=>window.postMessage({ns:NS,t:'resume'},location.origin);
 window.addEventListener('message',e=>{
  if(e.source!==window||e.data?.ns!==NS)return;
- if(e.data.t==='need-config'){push();if(store.assets.image||store.assets.audio)pushAssets();}
+ if(e.data.t==='need-module'){const name=e.data.name as FxName;loadModule(name).then(()=>window.postMessage({ns:NS,t:'module',name},location.origin),error=>{modules.delete(name);console.error('Spatial Mirror Ink',name,error);window.postMessage({ns:NS,t:'module',name,failed:true},location.origin);});}
+ else if(e.data.t==='drop-tracker')dropTracker();
+ else if(e.data.t==='need-config'){push();if(store.assets.image||store.assets.audio)pushAssets();}
  else if(e.data.t==='need-tracker')ensureTracker();
  else if(e.data.t==='status'){store.status=e.data.status;emit();}
  else if(e.data.t==='patch')setConfig(e.data.patch);

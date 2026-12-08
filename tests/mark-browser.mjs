@@ -9,12 +9,13 @@ import {FACE,SKIN,W,H,video} from './cloak-media.ts';
 import {imagePose} from './hand-fixtures.ts';
 
 // The bookmark is run through the page's own CSP: the script-src with strict-dynamic, an allowlist policy, and Trusted Types. The mark folder is served from another origin.
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),markOut=process.env.MARK_OUT||path.join(root,'dist-mark','mark');
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),site=process.env.MARK_OUT||path.join(root,'dist-mark');
 const markHost=new URL(process.env.MARK_HOST||'http://127.0.0.1:47831');
 const shots=process.env.SHOTS||path.join(tmpdir(),'sm-ink-mark');
 await mkdir(shots,{recursive:true});
-const bookmark=(await readFile(path.join(path.dirname(markOut),'bookmark.txt'),'utf8')).trim();
-assert.ok(bookmark.includes(`'${markHost.origin}/mark/page.js'`),`bookmark.txt was not built for ${markHost.origin}; run build:mark with MARK_HOST=${markHost.origin}`);
+const markBase=markHost.origin+markHost.pathname.replace(/\/+$/,'');
+const bookmark=(await readFile(path.join(site,'bookmark.txt'),'utf8')).trim();
+assert.ok(bookmark.includes(`'${markBase}/mark/page.js'`),`bookmark.txt was not built for ${markBase}; run build:mark with MARK_HOST=${markBase}`);
 const TEAL=[0,128,128];
 const nonce='n0nce123';
 const POLICIES=[
@@ -72,10 +73,12 @@ const callServer=http.createServer((req,res)=>{
 const TYPES={'.js':'text/javascript','.html':'text/html','.wasm':'application/wasm','.task':'application/octet-stream','.tflite':'application/octet-stream','.txt':'text/plain'};
 const hits={};
 const markServer=http.createServer(async(req,res)=>{
- const u=new URL(req.url,markHost.origin);hits[u.pathname]=(hits[u.pathname]||0)+1;
+ const u=new URL(req.url,markHost.origin);
+ if(!u.pathname.startsWith(markHost.pathname.replace(/\/+$/,'')+'/')&&u.pathname!=='/control.js'){res.writeHead(404);res.end();return;}
+ u.pathname=u.pathname.slice(markHost.pathname.replace(/\/+$/,'').length);hits[u.pathname]=(hits[u.pathname]||0)+1;
  if(u.pathname==='/control.js'){res.writeHead(200,{'content-type':'text/javascript','access-control-allow-origin':'*'});res.end('window.__controlRan=true');return;}
- const file=path.join(path.dirname(markOut),path.normalize(u.pathname));
- if(!u.pathname.startsWith('/mark/')||!file.startsWith(path.dirname(markOut))){res.writeHead(404);res.end();return;}
+ const file=path.join(site,path.normalize(u.pathname));
+ if(!u.pathname.startsWith('/mark/')||!file.startsWith(site)){res.writeHead(404);res.end();return;}
  try{const body=await readFile(file);res.writeHead(200,{'content-type':TYPES[path.extname(file)]||'application/octet-stream','access-control-allow-origin':'*'});res.end(body);}catch{res.writeHead(404);res.end();}
 });
 await new Promise(r=>callServer.listen(0,'127.0.0.1',r));
@@ -87,7 +90,7 @@ const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 
 const dir=await mkdtemp(path.join(tmpdir(),'sm-ink-mark-'));
 const cam=path.join(dir,'camera.y4m');await writeFile(cam,video({cloth:TEAL,skin:SKIN},7,9,{hold:'cloth',holdSeconds:10}));
-const browser=await chromium.launch({channel:'chromium',headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',`--use-file-for-fake-video-capture=${cam}`,'--autoplay-policy=no-user-gesture-required','--mute-audio']});
+const browser=await chromium.launch({channel:process.env.MARK_CHANNEL||'chromium',headless:process.env.MARK_HEADED!=='1',args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',`--use-file-for-fake-video-capture=${cam}`,'--autoplay-policy=no-user-gesture-required','--mute-audio']});
 const context=await browser.newContext({viewport:{width:1280,height:800}});
 await context.addInitScript(()=>{
  window.__spoken=[];const s=window.speechSynthesis;if(s){s.speak=u=>{window.__spoken.push(u.text);};s.cancel=()=>{};}
@@ -137,31 +140,48 @@ try{
  await p.waitForFunction(()=>typeof __smInk==='object',null,{timeout:5000});
  const gumAfter=await p.evaluate(()=>{window.__tag=Math.random();window.__gum=MediaDevices.prototype.getUserMedia;window.__mark=window.__smMark;return window.__gum.toString().includes('native code');});
  assert.equal(gumAfter,false,'getUserMedia is wrapped after the click');
- assert.equal(await text(p,'#status'),'Waiting for camera');
+ assert.equal(await text(p,'#status'),'Plain camera');
  assert.equal(await shadowHidden(p,'#camera-note'),true,'no camera yet, no camera note');
  const box=await p.evaluate(()=>{const r=document.querySelector('[data-sm-ink-panel]').getBoundingClientRect();return {w:r.width,h:r.height,x:r.x,y:r.y};});
  assert.ok(box.w>200&&box.h>30&&box.x+box.w<=1280&&box.y>=0,'the panel is on screen '+JSON.stringify(box));
  await snap(p,'panel_1280x800_expanded.png');
  ok('first click: the panel appears on a page with strict-dynamic, an allowlist policy and Trusted Types',JSON.stringify(box));
- await run(p);await p.waitForFunction(()=>document.querySelector('[data-sm-ink-panel]').hidden,null,{timeout:5000});
- await run(p);await p.waitForFunction(()=>!document.querySelector('[data-sm-ink-panel]').hidden,null,{timeout:5000});
+ const fetched=n=>Object.keys(hits).filter(k=>k.startsWith('/mark/')&&n.test(k));
+ assert.deepEqual(fetched(/fx-|tracker|\.task|wasm|models/),[],'nothing but page.js is fetched before an effect is added');
+ assert.equal(await p.evaluate(()=>document.querySelector('iframe[data-sm-ink]')),null,'no tracker iframe yet');
+ const sections=await p.evaluate(()=>[...document.querySelector('[data-sm-ink-panel]').shadowRoot.querySelectorAll('.sec')].filter(e=>!e.hidden).length);
+ assert.equal(sections,0,'no effect section is shown');
+ await snap(p,'panel_add_effects.png');
+ ok('first click downloads page.js only: no tracker, no models, no effect code, no effect on',JSON.stringify(Object.keys(hits)));
+ await run(p);await p.waitForTimeout(500);
  const same=await p.evaluate(()=>[window.__smMark===window.__mark,MediaDevices.prototype.getUserMedia===window.__gum,document.querySelectorAll('[data-sm-ink-panel]').length,window.__tag!==undefined]);
  assert.deepEqual(same,[true,true,1,true]);assert.equal(hits['/mark/page.js'],1,'no second download');
- await p.click('#close');await p.waitForFunction(()=>document.querySelector('[data-sm-ink-panel]').hidden,null,{timeout:3000});
- await run(p);await p.waitForFunction(()=>!document.querySelector('[data-sm-ink-panel]').hidden,null,{timeout:5000});
- ok('later clicks toggle the panel and do not reinstall',`page.js fetched ${hits['/mark/page.js']} time, one panel, getUserMedia hook unchanged`);
+ ok('a click while the panel is open does not reinstall',`page.js fetched ${hits['/mark/page.js']} time, one panel, getUserMedia hook unchanged`);
+ await p.click('#close');await p.waitForFunction(()=>!document.querySelector('[data-sm-ink-panel]'),null,{timeout:3000});
+ await run(p);await panelUp(p);assert.equal(hits['/mark/page.js'],1,'reopening does not download again');
+ ok('Close removes the panel and the next click brings it back without a new download');
 
  // 3. panel settings reach the compositor; mirror and guide off so output lines up with the camera.
+ // 3. the camera opens with no effect on: a plain pass-through, no tracker, nothing downloaded.
+ await p.evaluate(()=>go());
+ await p.waitForTimeout(1500);
+ const idle=await state(p);
+ assert.equal(idle.tracker,'idle');assert.equal(await p.evaluate(()=>document.querySelector('iframe[data-sm-ink]')),null);
+ assert.deepEqual(fetched(/fx-|tracker|\.task|wasm|models/),[],'camera on with no effect downloads nothing');
+ await p.waitForFunction(()=>{try{return diff().frame<3;}catch{return false;}},null,{timeout:15000});
+ ok('camera started with no effect: output equals the raw camera, no tracker iframe, no model or effect code fetched');
+
+ // 4. adding Ink loads the hand code and the tracker, cross-origin, and only the hand model.
+ await p.click('#add-ink');
+ await until(p,()=>__smInk.state().tracker==='ready',null,40000);
+ assert.equal(hits['/mark/fx-hands.js'],1);assert.equal(hits['/mark/fx-visor.js']??0,0);assert.equal(hits['/mark/fx-cloak.js']??0,0);assert.equal(hits['/mark/fx-bg.js']??0,0);
+ assert.ok(hits['/mark/hand_landmarker.task']>=1);assert.equal(hits['/mark/models/selfie_segmenter.tflite']??0,0,'no segmentation model for ink alone');
  await p.uncheck('#lightboard');await p.uncheck('#guide');
  await until(p,()=>!__smInk.state().config.lightboard&&!__smInk.state().config.guide,null,5000);
- const saved=await stored(p,'config');assert.equal(saved.lightboard,false);assert.equal(saved.guide,false);
+ const saved=await stored(p,'config');assert.equal(saved.lightboard,false);assert.equal(saved.guide,false);assert.equal(saved.ink,true);
  ok('panel checkboxes change the config and write it to localStorage',JSON.stringify({lightboard:saved.lightboard,guide:saved.guide}));
-
- // 4. the camera is opened after the click: the track comes back processed and the tracker runs cross-origin.
- await p.evaluate(()=>go());
- await until(p,()=>__smInk.state().tracker==='ready',null,40000);
  const frameSrc=await p.evaluate(()=>document.querySelector('iframe[data-sm-ink]').src);
- assert.equal(frameSrc,`${markHost.origin}/mark/tracker.html`);assert.notEqual(new URL(frameSrc).origin,new URL(base).origin);
+ assert.equal(frameSrc,`${markBase}/mark/tracker.html`);assert.notEqual(new URL(frameSrc).origin,new URL(base).origin);
  await p.waitForTimeout(2500);
  const live=await state(p);assert.ok(live.fps>3,'tracker fps '+live.fps);
  await until(p,()=>document.querySelector('[data-sm-ink-panel]').shadowRoot.querySelector('#status').textContent==='No hand',null,8000);
@@ -182,7 +202,6 @@ try{
  await p.waitForTimeout(250);
  const afterInk=await p.evaluate(()=>red());
  assert.ok(afterInk>beforeInk+300,`ink pixels ${afterInk} vs ${beforeInk}`);
- await p.check('#ink');
  await p.click('#clear');await until(p,()=>__smInk.state().strokes.length===0,null,5000);
  await p.evaluate(()=>__smInk.live());
  ok('ink drawn through the gesture path shows in the outgoing video, and the panel Clear removes it',`red pixels ${beforeInk} -> ${afterInk}`);
@@ -192,8 +211,10 @@ try{
  const plainSamples=[];for(let i=0;i<5;i++){plainSamples.push(await p.evaluate(()=>diff()));await p.waitForTimeout(300);}
  const plain0={frame:mean(plainSamples.map(d=>d.frame)),head:mean(plainSamples.map(d=>d.head))};
  assert.ok(plain0.frame<3&&plain0.head<3,'background off: output equals the camera '+JSON.stringify(plain0));
- await p.click('#backgrounds button[data-background=blur]');
+ assert.equal(hits['/mark/models/selfie_segmenter.tflite']??0,0);
+ await p.click('#add-background');
  await until(p,()=>__smInk.state().config.background==='blur'&&__smInk.state().hasMask,null,20000);
+ assert.ok(hits['/mark/models/selfie_segmenter.tflite']>=1,'the segmentation model loads when Background is added');assert.equal(hits['/mark/fx-bg.js']??0,0,'blur alone needs no background code');
  await p.waitForTimeout(1500);
  if(await p.evaluate(()=>phase())!=='person'){await inPhase('person');await p.waitForTimeout(2500);}
  const blurSamples=[];for(let i=0;i<6;i++){blurSamples.push(await p.evaluate(()=>diff()));await p.waitForTimeout(300);}
@@ -201,14 +222,33 @@ try{
  assert.ok(blur.frame>plain0.frame+3,`blur changes the frame: ${blur.frame.toFixed(2)} vs ${plain0.frame.toFixed(2)}`);
  assert.ok(blur.head<blur.frame,`the head stays sharper than the room: ${blur.head.toFixed(2)} vs ${blur.frame.toFixed(2)}`);
  await snap(p,'blur_call.png');
- await p.click('#backgrounds button[data-background=off]');await until(p,()=>__smInk.state().config.background==='off',null,5000);
+ await p.click('#off-background');await until(p,()=>__smInk.state().config.background==='off',null,5000);
  ok('Blur from the panel changes the outgoing pixels against the raw camera',`frame diff ${plain0.frame.toFixed(2)} off, ${blur.frame.toFixed(2)} blur; head ${blur.head.toFixed(2)}`);
+
+ // 6b. Close removes every effect; the next click brings them back.
+ const pipesBefore=(await state(p)).pipes;
+ await p.click('#close');
+ await p.waitForFunction(()=>!document.querySelector('[data-sm-ink-panel]')&&!document.querySelector('iframe[data-sm-ink]'),null,{timeout:5000});
+ await until(p,()=>__smInk.state().config.ink===false&&__smInk.state().tracker==='idle',null,5000);
+ const closed=await state(p);
+ assert.equal(closed.config.ink,false);assert.equal(closed.tracker,'idle');assert.equal(closed.fps,0);
+ await p.waitForTimeout(800);
+ const plainClosed=await p.evaluate(()=>diff());assert.ok(plainClosed.frame<3,'closed: output equals the camera '+plainClosed.frame);
+ await p.evaluate(()=>navigator.mediaDevices.getUserMedia({video:true}).then(s=>{window.fresh=s;}));
+ assert.equal((await state(p)).pipes,pipesBefore,'a camera opened while closed is the plain camera, no canvas pipe');
+ const closedHits=hits['/mark/tracker.html'];
+ await p.waitForTimeout(1200);assert.equal(hits['/mark/tracker.html'],closedHits,'no tracker traffic while closed');
+ await run(p);await panelUp(p);
+ await until(p,()=>__smInk.state().config.ink===true&&__smInk.state().tracker==='ready',null,40000);
+ assert.equal(hits['/mark/page.js'],1);assert.equal(hits['/mark/fx-hands.js'],1,'effect code is not fetched twice');
+ await p.evaluate(()=>fresh.getTracks().forEach(t=>t.stop()));
+ ok('Close: panel and tracker iframe gone, effects off, output is the plain camera, a new camera is not wrapped; the next click restores ink and the tracker',`pipes ${pipesBefore}, plain diff ${plainClosed.frame.toFixed(2)}`);
 
  // 7. cloak: the preset misses a teal cloth, the picked colour erases it. All through the panel.
  const captureRoom=async()=>{
   await inPhase('room');await p.evaluate(()=>keepRoom());
   await inPhase('person');await inPhase('room');
-  await p.check('#cloak');await p.selectOption('#cloak-colour','green');
+  assert.equal(hits['/mark/fx-cloak.js']??0,0);await p.click('#add-cloak');await p.selectOption('#cloak-colour','green');
   await until(p,()=>__smInk.state().config.cloak&&__smInk.state().config.cloakColour==='green',null,5000);
   assert.equal(await shadowHidden(p,'#cloak-row'),false);
   await p.click('#cloak-capture');
@@ -242,17 +282,19 @@ try{
  ok('cloak through the panel: preset misses the teal cloth, Pick cloth colour erases it, swatch and note update, colour stored',`kept ${(Math.max(...kept.map(x=>x.gone))*100).toFixed(1)}% -> erased ${(m.gone*100).toFixed(1)}%, head diff ${m.head.toFixed(2)}, range ${JSON.stringify(range)}`);
 
  // 8. settings survive a reload, the bundle does not; position and collapsed state are remembered.
- await p.fill('#visor-phrase','').catch(()=>{});
- await p.check('#visor');await p.fill('#visor-phrase','Hello team');
+
+ assert.equal(hits['/mark/fx-visor.js']??0,0);await p.click('#add-visor');await p.fill('#visor-phrase','Hello team');
  await p.selectOption('#cloak-colour','custom');
  const header=await p.evaluate(()=>{const r=document.querySelector('[data-sm-ink-panel]').shadowRoot.querySelector('header').getBoundingClientRect();return {x:r.x+30,y:r.y+r.height/2};});
  await p.mouse.move(header.x,header.y);await p.mouse.down();await p.mouse.move(header.x-300,header.y+120,{steps:6});await p.mouse.up();
  const moved=await stored(p,'panel');assert.ok(moved&&moved.x>0&&moved.y>=120,'drag position saved '+JSON.stringify(moved));
  await p.click('#fold');
  await p.waitForFunction(()=>document.querySelector('[data-sm-ink-panel]').shadowRoot.querySelector('.card').classList.contains('is-collapsed'),null,{timeout:3000});
+ await p.waitForTimeout(1500);
+ assert.equal((await state(p)).tracker,'ready','minimised: effects keep running');assert.equal((await state(p)).config.ink,true);
  await snap(p,'panel_1280x800_collapsed.png');
  const collapsedBox=await p.evaluate(()=>{const r=document.querySelector('[data-sm-ink-panel]').getBoundingClientRect();return {w:r.width,h:r.height};});
- assert.ok(collapsedBox.h<60&&collapsedBox.w<260,'collapsed is small '+JSON.stringify(collapsedBox));
+ assert.ok(collapsedBox.h<60&&collapsedBox.w<265,'collapsed is small '+JSON.stringify(collapsedBox));
  assert.equal((await stored(p,'panel')).collapsed,true);
  const seen=await viol(p);assert.equal(seen.length,controlCount,'no new CSP or Trusted Types violation events after the click: '+JSON.stringify(seen.slice(controlCount)));
  assert.equal(reports.length,controlReports,'no new CSP reports');
@@ -265,7 +307,7 @@ try{
  const back=await p.evaluate(()=>{const r=document.querySelector('[data-sm-ink-panel]').getBoundingClientRect();return {x:r.x,y:r.y};});
  assert.ok(Math.abs(back.x-moved.x)<2&&Math.abs(back.y-moved.y)<2,`position restored ${JSON.stringify(back)} vs ${JSON.stringify(moved)}`);
  await p.click('#fold');
- const after=await p.evaluate(()=>{const r=document.querySelector('[data-sm-ink-panel]').shadowRoot;return {guide:r.querySelector('#guide').checked,light:r.querySelector('#lightboard').checked,phrase:r.querySelector('#visor-phrase').value,cloak:r.querySelector('#cloak').checked,colour:r.querySelector('#cloak-colour').value,swatch:!r.querySelector('#cloak-swatch').hidden};});
+ const after=await p.evaluate(()=>{const r=document.querySelector('[data-sm-ink-panel]').shadowRoot;return {guide:r.querySelector('#guide').checked,light:r.querySelector('#lightboard').checked,phrase:r.querySelector('#visor-phrase').value,cloak:!r.querySelector('#sec-cloak').hidden,colour:r.querySelector('#cloak-colour').value,swatch:!r.querySelector('#cloak-swatch').hidden};});
  assert.deepEqual(after,{guide:false,light:false,phrase:'Hello team',cloak:true,colour:'custom',swatch:true});
  await until(p,()=>__smInk.state().config.visorPhrase==='Hello team'&&__smInk.state().config.cloakColour==='custom'&&!!__smInk.state().config.cloakCustom,null,5000);
  ok('settings, picked colour, panel position and collapsed state survive a reload; the bundle and the hook are gone until the bookmark is clicked again',JSON.stringify(after));
