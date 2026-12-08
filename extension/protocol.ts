@@ -18,6 +18,18 @@ export const ASSET_KEY='visorAssets',ASSET_MAX=3*1024*1024;
 export interface VisorAssets {image?:string;audio?:string}
 export const COLOURS=['#ff3b30','#ffd60a','#30d158','#0a84ff'];
 export type TrackerState='idle'|'loading'|'ready'|'failed';
-export interface InkStatus {tracker:TrackerState;hand:boolean;fps:number;ms:number;seg?:SegState;segMs?:number;share?:boolean;cloak?:CloakStatus;pick?:PickInfo;light?:LightState}
+export interface InkStatus {tracker:TrackerState;hand:boolean;fps:number;ms:number;seg?:SegState;segMs?:number;share?:boolean;cloak?:CloakStatus;pick?:PickInfo;light?:LightState;fxFailed?:string[]}
 export const IDLE_STATUS:InkStatus={tracker:'idle',hand:false,fps:0,ms:0};
 export const statusText=(s:InkStatus,ink:boolean)=>!ink?'Ink off':s.seg==='failed'?'Background failed, set to off':s.tracker==='failed'?'Tracker failed':s.tracker==='idle'?'Waiting for camera':s.tracker==='loading'?'Tracker starting':s.hand?'Tracking ok':'No hand';
+/** Effects that can be added in bookmark mode. Each is on when its config switch is on. */
+export const MODULES=['ink','teleport','visor','cloak','background'] as const;
+export type ModuleName=typeof MODULES[number];
+export const MODULE_INFO:Record<ModuleName,{title:string;blurb:string}>={
+ ink:{title:'Ink',blurb:'Draw in the air with a pinch'},
+ teleport:{title:'Teleport',blurb:'Two fingers to your forehead and you vanish'},
+ visor:{title:'Visor look',blurb:'A hero visor and caption beside your head'},
+ cloak:{title:'Cloak',blurb:'Hide a plain coloured cloth'},
+ background:{title:'Background',blurb:'Blur, slides or a shared screen behind you'},
+};
+export const moduleOn=(c:InkConfig,m:ModuleName)=>m==='background'?c.background!=='off':c[m];
+export const moduleSwitch=(m:ModuleName,on:boolean):Partial<InkConfig>=>m==='background'?{background:on?'blur':'off'}:{[m]:on} as Partial<InkConfig>;

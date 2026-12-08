@@ -1,11 +1,12 @@
 import {LAYOUTS,LAYOUT_LABELS,type Layout,type Presenter} from './protocol';
-import {mixer} from './mix';
+import type {Mixer} from './mix';
 
 const originalDisplay=MediaDevices.prototype.getDisplayMedia;
 const Controller=(window as any).CaptureController as (new()=>{setFocusBehavior?:(b:string)=>void})|undefined;
 
 /** What plays behind the presenter: a shared tab, window or screen, or a local video file, both drawn from a hidden video. */
 export class Share {
+ constructor(private mixer:Mixer){}
  video:HTMLVideoElement|null=null;
  track:MediaStreamTrack|null=null;
  stream:MediaStream|null=null;
@@ -32,7 +33,7 @@ export class Share {
   video.onloadeddata=()=>this.onChange();video.play().catch(()=>{});
   this.video=video;this.track=track;this.stream=stream;
   track.addEventListener('ended',()=>{if(this.track===track)this.stop();});
-  mixer.setBackground({stream});
+  this.mixer.setBackground({stream});
   this.onChange();
  }
  playFile(file:File){
@@ -41,11 +42,11 @@ export class Share {
   video.loop=true;video.playsInline=true;video.src=url;
   for(const e of ['loadeddata','play','pause','seeked'])video.addEventListener(e,()=>this.onChange());
   this.video=video;this.url=url;this.name=file.name;
-  mixer.setBackground({video});mixer.resume();
+  this.mixer.setBackground({video});this.mixer.resume();
   video.play().catch(()=>{});
   this.onChange();
  }
- toggle(){const v=this.video;if(!v||!this.url)return;if(v.paused)v.play().catch(()=>{});else v.pause();mixer.resume();}
+ toggle(){const v=this.video;if(!v||!this.url)return;if(v.paused)v.play().catch(()=>{});else v.pause();this.mixer.resume();}
  seek(seconds:number){
   const v=this.video;if(!v||!this.url)return;
   const end=Number.isFinite(v.duration)?Math.max(0,v.duration-.1):Infinity;
@@ -56,7 +57,7 @@ export class Share {
   if(this.video){this.video.pause();this.video.srcObject=null;this.video.removeAttribute('src');this.video.load();}
   if(this.url)URL.revokeObjectURL(this.url);
   this.video=null;this.track=null;this.stream=null;this.url=null;this.name='';
-  mixer.setBackground(null);
+  this.mixer.setBackground(null);
   if(notify)this.onChange();
  }
 }

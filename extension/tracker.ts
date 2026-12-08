@@ -4,12 +4,23 @@ import {NS} from './protocol';
 let token='',detector:HandLandmarker|null=null,segmenter:ImageSegmenter|null=null,segLoading=false,lastTs=0,files:Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>|null=null;
 const asset=(path:string)=>new URL(path,location.href).href;
 const post=(msg:object,transfer:Transferable[]=[])=>parent.postMessage({ns:NS,token,...msg},'*',transfer);
-async function load(){
+let handsLoading=false;
+/** The runtime comes first; each model is loaded only while something asks for it, and freed when nothing does. */
+async function load(hands:boolean){
  try{
   files=await FilesetResolver.forVisionTasks(asset('wasm'));
-  detector=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:asset('hand_landmarker.task'),delegate:'CPU'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.6,minHandPresenceConfidence:.6,minTrackingConfidence:.6});
+  if(hands)await loadHands();
   post({t:'ready'});
  }catch(error){post({t:'error',message:String(error)});}
+}
+async function loadHands(){
+ if(detector||handsLoading||!files)return;handsLoading=true;
+ try{detector=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:asset('hand_landmarker.task'),delegate:'CPU'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.6,minHandPresenceConfidence:.6,minTrackingConfidence:.6});}
+ finally{handsLoading=false;}
+}
+function release(hands:boolean,seg:boolean){
+ if(!hands&&detector){detector.close();detector=null;}
+ if(!seg&&segmenter){segmenter.close();segmenter=null;segLoading=false;}
 }
 async function loadSegmenter(){
  if(segmenter||segLoading||!files)return;segLoading=true;
@@ -27,14 +38,17 @@ function segment(bitmap:ImageBitmap,ts:number){
 window.addEventListener('message',e=>{
  if(e.source!==parent||e.data?.ns!==NS)return;
  const d=e.data;
- if(d.t==='init'&&!token){token=d.token;load();return;}
+ if(d.t==='init'&&!token){token=d.token;void load(d.hands!==false);return;}
  if(!token||d.token!==token)return;
  if(d.t==='frame'){
   const bitmap:ImageBitmap=d.bitmap;
   try{
-   if(!detector)return;
+   const wantHands=d.hands!==false,wantSeg=d.want!==false;
+   release(wantHands,wantSeg);
+   if(wantHands&&!detector)void loadHands().catch(error=>post({t:'error',message:String(error)}));
+   if(!files)return;
    const start=performance.now(),ts=Math.max(lastTs+1,Math.round(start));lastTs=ts;
-   const r=detector.detectForVideo(bitmap,ts);
+   const r=detector&&wantHands?detector.detectForVideo(bitmap,ts):{landmarks:[],worldLandmarks:[],handedness:[]};
    let seg:{mask:ArrayBuffer;mw:number;mh:number}|null=null,segMs=0;
    if(d.segment==='fail'){post({t:'seg-error',message:'forced'});}
    else if(d.segment){
