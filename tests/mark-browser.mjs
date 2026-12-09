@@ -32,6 +32,15 @@ let raw=null;
 const attach=async s=>{v.srcObject=s;await v.play();};
 window.go=async()=>{const s=await navigator.mediaDevices.getUserMedia({video:true});window.stream=s;await attach(s);raw=document.createElement('video');raw.muted=true;raw.srcObject=new MediaStream([__smInk.sources.at(-1)]);await raw.play();return true;};
 window.early=async()=>{const s=await navigator.mediaDevices.getUserMedia({video:true});window.stream=s;await attach(s);return true;};
+window.goAV=async()=>{
+ const s=await navigator.mediaDevices.getUserMedia({video:true,audio:true});window.stream=s;await attach(s);const t=s.getAudioTracks()[0];
+ const ctx=new AudioContext();await ctx.resume();const an=ctx.createAnalyser();an.fftSize=4096;an.smoothingTimeConstant=0;ctx.createMediaStreamSource(new MediaStream([t])).connect(an);window.__an=an;window.__actx=ctx;
+ return {native:/native code/.test(t.stop.toString())};
+};
+window.tone=ms=>new Promise(res=>{
+ const an=window.__an,buf=new Float32Array(an.frequencyBinCount),hz=window.__actx.sampleRate/an.fftSize,bins=[1568,2093].map(f=>Math.round(f/hz));let peak=-200;const t0=performance.now();
+ const id=setInterval(()=>{an.getFloatFrequencyData(buf);for(const b of bins)peak=Math.max(peak,buf[b]);if(performance.now()-t0>ms){clearInterval(id);res(peak);}},15);
+});
 window.off=()=>{for(const t of stream.getTracks())t.stop();v.srcObject=null;return true;};
 if(location.search.includes('early'))early();
 const grab=el=>{const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(el,0,0,W,H);return x.getImageData(0,0,W,H).data;};
@@ -371,6 +380,50 @@ try{
  await e.waitForFunction(()=>document.querySelector('[data-sm-ink-panel]').shadowRoot.querySelector('#camera-note').hidden,null,{timeout:5000});
  ok('camera already on: the panel says to turn it off and on, and the note goes once the camera is reopened');
  assert.equal((await viol(e)).length,0,'no violation events on the early page');
+
+ // 13. the visor sound: mixed into the outgoing microphone only while the visor is on, played quietly here, restored on Close.
+ const actx=await browser.newContext({viewport:{width:1280,height:800}});
+ await actx.addInitScript(cfg=>{
+  window.__spoken=[];const s=window.speechSynthesis;if(s){s.speak=u=>{window.__spoken.push(u.text);};s.cancel=()=>{};}
+  window.Notification=class{static permission='denied';static requestPermission(){return Promise.resolve('denied');}};
+  window.__dest=[];const connect=AudioNode.prototype.connect;
+  AudioNode.prototype.connect=function(node,...rest){try{if(node instanceof AudioDestinationNode&&this instanceof GainNode)window.__dest.push(+this.gain.value.toFixed(3));}catch{}return connect.call(this,node,...rest);};
+  try{localStorage.setItem('sm-ink:config',JSON.stringify({teleportLeave:false,guide:false,lightboard:false,...cfg}));}catch{}
+ },{visor:true,visorSound:true});
+ const a=await actx.newPage();watch(a,'audio');
+ await a.goto(base);
+ const runA=async()=>{const cdp=await actx.newCDPSession(a);await cdp.send('Page.navigate',{url:bookmark});await cdp.detach();};
+ await runA();await panelUp(a);
+ assert.equal(await a.evaluate(()=>document.querySelector('[data-sm-ink-panel]').shadowRoot.querySelector('#visor-sound').checked),true,'Sound is on by default');
+ const av=await a.evaluate(()=>goAV());assert.equal(av.native,false,'with the visor on the microphone track is the wrapped one');
+ await until(a,()=>__smInk.state().tracker==='ready'&&__smInk.state().audio.mixes===1,null,40000);
+ await a.waitForTimeout(1500);
+ const quiet=await a.evaluate(()=>tone(700));
+ await a.click('#visor-toggle');
+ await until(a,()=>__smInk.state().visor.on,null,10000);
+ const loud=await a.evaluate(()=>tone(1600));
+ const st=await a.evaluate(()=>({audio:__smInk.state().audio,dest:window.__dest}));
+ assert.equal(st.audio.chimes,1);assert.ok(loud>quiet+20,`the chime is in the outgoing microphone track: ${loud.toFixed(1)} dB vs ${quiet.toFixed(1)} dB`);
+ assert.ok(st.dest.includes(.1),'the chime also reaches the local speakers at low volume '+JSON.stringify(st.dest));
+ await a.click('#visor-toggle');await until(a,()=>!__smInk.state().visor.on,null,5000);
+ await a.uncheck('#visor-sound');await until(a,()=>!__smInk.state().config.visorSound,null,5000);
+ await a.waitForTimeout(800);
+ const quiet2=await a.evaluate(()=>tone(500));
+ await a.click('#visor-toggle');await until(a,()=>__smInk.state().visor.on,null,10000);
+ const muted=await a.evaluate(()=>tone(1400));
+ assert.equal((await a.evaluate(()=>__smInk.state().audio.chimes)),1,'Sound off: no second chime');assert.ok(muted<quiet2+10,`Sound off leaves the microphone alone: ${muted.toFixed(1)} vs ${quiet2.toFixed(1)}`);
+ await a.screenshot({path:path.join(shots,'visor_sound_panel.png')});
+ await a.click('#close');await a.waitForFunction(()=>!document.querySelector('[data-sm-ink-panel]'),null,{timeout:5000});
+ const closedMic=await a.evaluate(async()=>{const s=await navigator.mediaDevices.getUserMedia({audio:true});const t=s.getAudioTracks()[0];const native=/native code/.test(t.stop.toString());t.stop();return {native,state:__smInk.state().audio};});
+ assert.equal(closedMic.native,true,'after Close a new microphone track is the untouched one');
+ ok('visor sound: a synthesized chime reaches the outgoing microphone track and the local speakers when the visor turns on, Sound off silences both, Close hands back the plain microphone',`peak ${quiet.toFixed(0)} -> ${loud.toFixed(0)} dB at the chime tones, with Sound off ${muted.toFixed(0)} dB, local gains ${JSON.stringify([...new Set(st.dest)])}`);
+ const b=await actx.newPage();watch(b,'audio-off');
+ await b.addInitScript(()=>{try{localStorage.setItem('sm-ink:config',JSON.stringify({teleportLeave:false,guide:false,visor:false,ink:true}));}catch{}});
+ await b.goto(base);const cdpB=await actx.newCDPSession(b);await cdpB.send('Page.navigate',{url:bookmark});await cdpB.detach();await panelUp(b);
+ const plainMic=await b.evaluate(()=>goAV());assert.equal(plainMic.native,true,'with the visor off the microphone is passed through untouched');
+ assert.equal((await b.evaluate(()=>__smInk.state().audio.mixes)),0);
+ ok('visor off: the microphone track is passed through untouched and no audio graph is made');
+ await actx.close();
 
  // 12. a page with no Trusted Types: the loader falls back to a plain string.
  const q=await context.newPage();watch(q,'plain');

@@ -182,7 +182,7 @@ function toggleVisor(now:number,points:any[]){
  if(vis.on){vis.on=false;return;}
  const head=headNow();if(!head)return;
  const tip=hm().twoFingers(points,aspect,true);
- vis.k=tip?vm().eyeLine(tip.y,head,aspect):.55;vis.on=true;vis.at=now;speak();
+ vis.k=tip?vm().eyeLine(tip.y,head,aspect):.55;vis.on=true;vis.at=now;speak();if(config.visorSound)try{mixer.chime();}catch{}
 }
 /** The look by hand, from the popup button or Alt+Shift+V: no sign or mask needed. */
 function toggleVisorByHand(now:number){
@@ -559,13 +559,15 @@ function withMix(stream:MediaStream){
  const mic=stream.getAudioTracks()[0];if(!mic)return stream;
  return new MediaStream([...stream.getVideoTracks(),mixer.mix(mic)]);
 }
+/** In bookmark mode the microphone is rewrapped only for what needs it: the visor sound and a screen background's audio. */
+const micMixed=()=>!__MARK__||(config.visor&&config.visorSound)||config.background!=='off';
 const proto=MediaDevices.prototype,original=proto.getUserMedia;
 const wrapped={async getUserMedia(this:MediaDevices,constraints?:MediaStreamConstraints){
  const stream:MediaStream=await original.call(this,constraints);
  if(!constraints||suspended)return stream;
  let result=stream;
  if(constraints.video)try{result=await build(stream);}catch{result=stream;}
- if(constraints.audio)try{result=withMix(result);}catch{}
+ if(constraints.audio&&micMixed())try{result=withMix(result);}catch{}
  return result;
 }}.getUserMedia;
 Object.defineProperty(proto,'getUserMedia',{value:wrapped,writable:true,configurable:true,enumerable:true});

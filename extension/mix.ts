@@ -11,6 +11,7 @@ export class Mixer {
  private node:AudioNode|null=null;
  private mixes=new Set<Mix>();
  private clips=0;
+ chimes=0;
  volume=.6;duck=true;presenterIn=true;hear=false;
  private context(){
   if(!this.ctx||this.ctx.state==='closed'){
@@ -57,6 +58,21 @@ export class Mixer {
   src.buffer=buffer;src.connect(gain);gain.connect(ctx.destination);for(const m of this.mixes)gain.connect(m.dest);
   this.clips++;src.onended=()=>{src.disconnect();gain.disconnect();this.clips--;this.release();};src.start();
  }
+ /** A short rising chime, built from oscillators: half level into every call mix and quietly to the local speakers. */
+ chime(){
+  const ctx=this.context(),t=ctx.currentTime,env=ctx.createGain(),call=ctx.createGain(),local=ctx.createGain();
+  call.gain.value=.5;local.gain.value=.1;env.connect(call);env.connect(local);local.connect(ctx.destination);for(const m of this.mixes)call.connect(m.dest);
+  const tone=(type:OscillatorType,from:number,to:number,start:number,length:number,peak:number)=>{
+   const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.setValueAtTime(from,t+start);
+   if(to!==from)o.frequency.exponentialRampToValueAtTime(to,t+start+length*.8);
+   g.gain.setValueAtTime(0,t+start);g.gain.linearRampToValueAtTime(peak,t+start+.012);g.gain.exponentialRampToValueAtTime(.0001,t+start+length);
+   o.connect(g);g.connect(env);o.start(t+start);o.stop(t+start+length+.02);return o;
+  };
+  tone('sine',400,1600,0,.26,.5);tone('sine',1568,1568,.12,.6,.45);tone('sine',2093,2093,.2,.6,.3);tone('triangle',784,784,.12,.4,.15);
+  const last=tone('sine',3136,3136,.28,.5,.12);
+  this.clips++;this.chimes++;
+  last.onended=()=>{env.disconnect();call.disconnect();local.disconnect();this.clips--;this.release();};
+ }
  mix(mic:MediaStreamTrack){
   const ctx=this.context(),source=ctx.createMediaStreamSource(new MediaStream([mic])),dest=ctx.createMediaStreamDestination();
   source.connect(dest);this.bus!.connect(dest);this.apply();
@@ -70,6 +86,6 @@ export class Mixer {
   mic.addEventListener('ended',()=>{stopOut();end();out.dispatchEvent(new Event('ended'));});
   return out;
  }
- state(){return {mixes:this.mixes.size,background:!!this.node,gain:this.bus?this.bus.gain.value:0,target:this.target,ctx:this.ctx?.state??'none',clips:this.clips};}
+ state(){return {mixes:this.mixes.size,background:!!this.node,gain:this.bus?this.bus.gain.value:0,target:this.target,ctx:this.ctx?.state??'none',clips:this.clips,chimes:this.chimes};}
 }
 export const mixer=new Mixer();

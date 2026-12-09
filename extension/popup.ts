@@ -11,7 +11,7 @@ function render(){
  $('layout-row').hidden=config.background!=='screen';
  $('presenter').textContent=`You: ${config.presenter==='in'?'In':'Out'}`;$('presenter').setAttribute('aria-pressed',String(config.presenter==='in'));
  $<HTMLInputElement>('volume').value=String(Math.round(config.videoVolume*100));$<HTMLInputElement>('duck').checked=config.duck;$<HTMLInputElement>('hear').checked=config.hear;$<HTMLInputElement>('palm').checked=config.palm;$<HTMLInputElement>('teleport').checked=config.teleport;$<HTMLInputElement>('teleport-leave').checked=config.teleportLeave;$('leave-row').hidden=!config.teleport;
- $<HTMLInputElement>('visor').checked=config.visor;$<HTMLInputElement>('visor-debug').checked=config.visorDebug;$('visor-row').hidden=!config.visor;
+ $<HTMLInputElement>('visor').checked=config.visor;$<HTMLInputElement>('visor-debug').checked=config.visorDebug;$<HTMLInputElement>('visor-sound').checked=config.visorSound;$('visor-row').hidden=!config.visor;
  if(document.activeElement!==$('visor-phrase'))$<HTMLInputElement>('visor-phrase').value=config.visorPhrase;
  $<HTMLInputElement>('cloak').checked=config.cloak;$('cloak-row').hidden=!config.cloak;$<HTMLSelectElement>('cloak-colour').value=config.cloakColour;$<HTMLOptionElement>('cloak-custom').disabled=!config.cloakCustom;const sw=$('cloak-swatch'),cu=config.cloakCustom;sw.hidden=!cu;if(cu)sw.style.background=hsvCss(cu.centre,Math.min(1,cu.sat+.3),.75);$<HTMLInputElement>('cloak-sens').value=String(Math.round(config.cloakSensitivity*100));
  for(const b of $('swatches').children)b.setAttribute('aria-checked',String((b as HTMLElement).dataset.colour===config.colour));
@@ -47,6 +47,7 @@ $<HTMLInputElement>('palm').onchange=e=>save({palm:(e.target as HTMLInputElement
 $<HTMLInputElement>('teleport').onchange=e=>save({teleport:(e.target as HTMLInputElement).checked});
 $<HTMLInputElement>('teleport-leave').onchange=e=>save({teleportLeave:(e.target as HTMLInputElement).checked});
 $<HTMLInputElement>('visor').onchange=e=>save({visor:(e.target as HTMLInputElement).checked});
+$<HTMLInputElement>('visor-sound').onchange=e=>save({visorSound:(e.target as HTMLInputElement).checked});
 $<HTMLInputElement>('visor-debug').onchange=e=>save({visorDebug:(e.target as HTMLInputElement).checked});
 $('visor-toggle').onclick=()=>void save({visorToggle:Date.now()});
 $<HTMLInputElement>('visor-phrase').oninput=e=>save({visorPhrase:(e.target as HTMLInputElement).value.slice(0,60)});

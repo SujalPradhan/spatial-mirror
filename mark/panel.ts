@@ -94,7 +94,7 @@ export function mountPanel(){
  const leave=check('teleport-leave','teleportLeave','Leave the call 1.5 s after teleporting out');
  const phrase=reg(el('input',{id:'visor-phrase',type:'text',maxLength:60,placeholder:'My team'}));phrase.oninput=()=>save({visorPhrase:phrase.value.slice(0,60)});
  const visorRow=reg(el('div',{id:'visor-row',cls:'sub'},
-  el('label',{cls:'field'},'Phrase',phrase),fileRow('image','Scene picture'),fileRow('audio','Your line (audio)'),
+  el('label',{cls:'field'},'Phrase',phrase),check('visor-sound','visorSound','Sound'),fileRow('image','Scene picture'),fileRow('audio','Your line (audio)'),
   act('visor-toggle','Toggle visor now (Alt+Shift+V)',()=>save({visorToggle:Date.now()}),'Alt+Shift+V'),
   check('visor-debug','visorDebug','Show gesture debug'),
   el('p',{cls:'note'},'Keep the hand still beside your head for about a second. A ring fills round it. Two fingers together work too.'),
