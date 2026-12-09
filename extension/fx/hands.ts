@@ -1,5 +1,5 @@
 export {GestureTracker} from '../../src/mirror/gestures';
-export {InkBoard,InkController,type InkFrame} from '../../src/ink/ink';
+export {INK_REFINED,InkBoard,InkController,type InkFrame} from '../../src/ink/ink';
 export {SCREEN_GUIDE_LINES,renderChip,renderGuide,renderInk} from '../../src/ink/render';
 export {StyleGestures,nextIn} from '../../src/ink/style';
 export {SwipeDetector} from '../../src/ink/swipe';

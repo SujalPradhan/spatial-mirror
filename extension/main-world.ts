@@ -296,7 +296,7 @@ function ensure(){
 /** Builds the state each loaded piece needs, once. */
 function adopt(){
  if(fx.hands&&!H){
-  H=fx.hands;board=new H.InkBoard();ctl=new H.InkController(board);gestures=new H.GestureTracker();style=new H.StyleGestures();swipe=new H.SwipeDetector();trigger=new H.TeleportTrigger();
+  H=fx.hands;board=new H.InkBoard();ctl=new H.InkController(board,H.INK_REFINED);gestures=new H.GestureTracker();style=new H.StyleGestures();swipe=new H.SwipeDetector();trigger=new H.TeleportTrigger();
   ctl.options.flipX=!mirrored();ctl.options.colour=config.colour;board.setKeep(config.keep,performance.now());
  }
  if(fx.visor&&H&&!track){track=new fx.visor.HeadTrack();vtrigger=new H.TeleportTrigger(fx.visor.VISOR_GRACE_MS);}
@@ -494,7 +494,7 @@ function feed(p:Pipe){
  if(link.inflight&&now-link.lastResult>STALL_MS){setState('failed');return;}
  if(now-link.lastSend<SEND_MS)return;
  link.lastSend=now;link.inflight=now;link.sent++;
- const segment=needMask()&&seg.state!=='failed'?(testing&&(window as any).__smInkTest?.failSegmenter?'fail':link.sent%2===0):false;aspect=p.video.videoWidth/p.video.videoHeight;
+ const segment=needMask()&&seg.state!=='failed'?(testing&&(window as any).__smInkTest?.failSegmenter?'fail':link.sent%(ctl?.cursor?.drawing?4:2)===0):false;aspect=p.video.videoWidth/p.video.videoHeight;
  createImageBitmap(p.video,{resizeWidth:FRAME_W,resizeHeight:Math.max(1,Math.round(FRAME_W/aspect)),resizeQuality:'low'}).then(
   bitmap=>{try{link.frame!.contentWindow!.postMessage({ns:NS,t:'frame',token:link.token,bitmap,segment,hands:handsNeeded(),want:needMask()},link.origin,[bitmap]);}catch{bitmap.close();link.inflight=0;}},
   ()=>{link.inflight=0;});
