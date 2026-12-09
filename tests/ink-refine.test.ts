@@ -6,7 +6,7 @@ import {imagePose} from './hand-fixtures';
 
 type Pt={x:number;y:number};
 let seed=3;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296-.5;};
-const SIGMA=Number(process.env.SIG||.012),lerp=(a:Pt[],b:Pt[],t:number)=>a.map((p,i)=>({x:p.x+(b[i].x-p.x)*t,y:p.y+(b[i].y-p.y)*t,z:((p as any).z??0)+(((b[i] as any).z??0)-((p as any).z??0))*t}));
+const SIGMA=.012,lerp=(a:Pt[],b:Pt[],t:number)=>a.map((p,i)=>({x:p.x+(b[i].x-p.x)*t,y:p.y+(b[i].y-p.y)*t,z:((p as any).z??0)+(((b[i] as any).z??0)-((p as any).z??0))*t}));
 const noisy=(h:{x:number;y:number;z:number}[],s=SIGMA)=>h.map(p=>({x:p.x+rnd()*s*3.46,y:p.y+rnd()*s*3.46,z:p.z+rnd()*s}));
 /** Landmarks of a pinching hand whose pinch point sits at (x,y); closed is 0 open .. 1 pinched. */
 const posed=(x:number,y:number,closed=1)=>lerp(imagePose('open',x,y),imagePose('pinch',x,y),closed);
@@ -58,13 +58,12 @@ const metrics=(label:string,options:Partial<InkOptions>,fps:number,path:(t:numbe
  }
  return {label,jitter:jit/runs,roughness:rough/runs,strokes:strokes/runs,endLag:lag/runs};
 };
-const LEGACY:Partial<InkOptions>={...INK_DEFAULTS},REFINED:Partial<InkOptions>={...INK_REFINED,...JSON.parse(process.env.INK_TRY||'{}')};
+const LEGACY:Partial<InkOptions>={...INK_DEFAULTS},REFINED:Partial<InkOptions>={...INK_REFINED};
 
 test('a slow line is steadier with the refinements, at every result rate',()=>{
  for(const fps of [20,12]){
   const a=metrics('legacy',LEGACY,fps,circle,3000),b=metrics('refined',REFINED,fps,circle,3000);
   if(process.env.INK_REPORT)console.log(`circle ${fps} fps`,JSON.stringify(a),JSON.stringify(b));
-  if(process.env.INK_REPORT)continue;
   assert.ok(b.roughness<a.roughness*.8,`${fps} fps roughness ${b.roughness} vs ${a.roughness}`);
   assert.ok(b.jitter<=a.jitter*1.05,`${fps} fps cross-track ${b.jitter} vs ${a.jitter}`);
   assert.ok(b.strokes<=1.01);
@@ -74,7 +73,7 @@ test('a slow line is steadier with the refinements, at every result rate',()=>{
 test('a fast stroke keeps up: the end of the line is no further behind than before plus a hair',()=>{
  for(const fps of [20,12]){
   const a=metrics('legacy',LEGACY,fps,line,1400),b=metrics('refined',REFINED,fps,line,1400);
-  if(process.env.INK_REPORT){console.log(`fast line ${fps} fps`,JSON.stringify(a),JSON.stringify(b));continue;}
+  if(process.env.INK_REPORT)console.log(`fast line ${fps} fps`,JSON.stringify(a),JSON.stringify(b));
   assert.ok(b.endLag<=a.endLag+.03,`${fps} fps end lag ${b.endLag} vs ${a.endLag}`);
  }
 });
