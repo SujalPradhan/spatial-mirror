@@ -40,6 +40,7 @@ const gap=(a,b)=>Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]),Math.abs(a[2]-
 const mad=(a,b,i)=>(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]))/3;
 window.phase=()=>{const d=grab(raw);if(snap.room&&gap(px(d,165,125),px(snap.room,165,125))>25)return 'hold';return d[(FACE.cy*W+FACE.cx)*4+2]<150?'person':'room';};
 window.keepRoom=()=>{snap.room=grab(raw);return true;};
+window.solid=()=>{const d=grab(v);let n=0;for(let i=0;i<d.length;i+=4)if(Math.abs(d[i]-255)+Math.abs(d[i+1]-59)+Math.abs(d[i+2]-48)<30)n++;return n;};
 window.red=()=>{const d=grab(v);let n=0;for(let i=0;i<d.length;i+=4)if(Math.abs(d[i]-255)+Math.abs(d[i+1]-59)+Math.abs(d[i+2]-48)<90)n++;return n;};
 // Output against the raw camera below the top fifth of the frame, and inside the head.
 window.diff=()=>{const o=grab(v),r=grab(raw);let fn=0,fe=0,hn=0,he=0;for(let i=0;i<W*H;i++){const x=i%W,y=(i-x)/W;if(y>H*.2){fn++;fe+=mad(o,r,i*4);}if(((x-FACE.cx)/FACE.rx)**2+((y-FACE.cy)/FACE.ry)**2<=1){hn++;he+=mad(o,r,i*4);}}return {frame:fe/fn,head:he/hn};};
@@ -194,13 +195,13 @@ try{
  const stroke=(n,from,to)=>Array.from({length:n},(_,i)=>hands('pinch',from[0]+(to[0]-from[0])*i/(n-1),from[1]+(to[1]-from[1])*i/(n-1)));
  await inPhase('room');await p.evaluate(()=>keepRoom());
  await p.evaluate(()=>{window.play=async(frames,ms=33)=>{for(const f of frames){__smInk.feed(f);await new Promise(r=>setTimeout(r,ms));}};});
- const beforeInk=await p.evaluate(()=>red());
+ const beforeInk=await p.evaluate(()=>red()),solidBeforeInk=await p.evaluate(()=>solid());
  await p.evaluate(()=>__smInk.feed([]));
  await p.evaluate(f=>play(f),Array.from({length:8},()=>hands('open',.3,.6)));
  await p.evaluate(f=>play(f),stroke(30,[.3,.6],[.7,.55]));
  const s1=await state(p);assert.equal(s1.strokes.length,1);assert.ok(s1.strokes[0].n>5);
  await p.waitForTimeout(250);
- const afterInk=await p.evaluate(()=>red());
+ const afterInk=await p.evaluate(()=>red()),solidPlain=(await p.evaluate(()=>solid()))-solidBeforeInk;
  assert.ok(afterInk>beforeInk+300,`ink pixels ${afterInk} vs ${beforeInk}`);
  await p.click('#clear');await until(p,()=>__smInk.state().strokes.length===0,null,5000);
  await p.evaluate(()=>__smInk.live());
@@ -222,6 +223,18 @@ try{
  assert.ok(blur.frame>plain0.frame+3,`blur changes the frame: ${blur.frame.toFixed(2)} vs ${plain0.frame.toFixed(2)}`);
  assert.ok(blur.head<blur.frame,`the head stays sharper than the room: ${blur.head.toFixed(2)} vs ${blur.frame.toFixed(2)}`);
  await snap(p,'blur_call.png');
+ // 6a. the ink is drawn above the background, so blur never touches it.
+ const redBefore=await p.evaluate(()=>red()),solidBefore=await p.evaluate(()=>solid());
+ await p.evaluate(()=>__smInk.feed([]));
+ await p.evaluate(f=>play(f),Array.from({length:8},()=>hands('open',.3,.6)));
+ await p.evaluate(f=>play(f),stroke(30,[.3,.6],[.7,.55]));
+ await p.waitForTimeout(250);
+ const redBlur=await p.evaluate(()=>red()),solidBlur=await p.evaluate(()=>solid());
+ await snap(p,'ink_over_blur.png');
+ assert.ok(redBlur-redBefore>=(afterInk-beforeInk)*.85,`ink over blur: ${redBlur-redBefore} red pixels vs ${afterInk-beforeInk} without blur`);
+ assert.ok(solidPlain>100&&solidBlur-solidBefore>=solidPlain*.8,`solid ink pixels ${solidBlur-solidBefore} vs ${solidPlain} without blur`);
+ await p.click('#clear');await until(p,()=>__smInk.state().strokes.length===0,null,5000);await p.evaluate(()=>__smInk.live());
+ ok('ink drawn while Blur is on keeps its full colour: blur is applied under it',`red pixels +${redBlur-redBefore} with blur, +${afterInk-beforeInk} without; solid pixels ${solidBlur-solidBefore} vs ${solidPlain}`);
  await p.click('#off-background');await until(p,()=>__smInk.state().config.background==='off',null,5000);
  ok('Blur from the panel changes the outgoing pixels against the raw camera',`frame diff ${plain0.frame.toFixed(2)} off, ${blur.frame.toFixed(2)} blur; head ${blur.head.toFixed(2)}`);
 
