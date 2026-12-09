@@ -136,6 +136,7 @@ export function mountPanel(){
   section('teleport',leave),
   section('visor',visorRow),
   section('cloak',cloakRow),
+  section('swap',el('p',{cls:'note'},'Hold a phone up to the camera and it is drawn as an apple.')),
   section('background',backgrounds,layoutRow,reg(el('div',{id:'slides'},prev,reg(el('span',{id:'slide'},'')),next))),
   reg(el('div',{id:'mirror-row'},check('lightboard','lightboard','Text reads right for others'))),
   p('light-note','note warn'),p('fx-note','note warn'),p('status',''),

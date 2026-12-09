@@ -247,6 +247,33 @@ try{
  await p.click('#off-background');await until(p,()=>__smInk.state().config.background==='off',null,5000);
  ok('Blur from the panel changes the outgoing pixels against the raw camera',`frame diff ${plain0.frame.toFixed(2)} off, ${blur.frame.toFixed(2)} blur; head ${blur.head.toFixed(2)}`);
 
+ // 6c. Object swap: its detector and code load only while it is on and are freed when it is turned off.
+ const MODEL='/mark/models/efficientdet_lite0.tflite';
+ assert.equal(hits[MODEL]??0,0,'no object model before Object swap is added');assert.equal(hits['/mark/fx-swap.js']??0,0);
+ assert.ok(!(await state(p)).models.includes('objects'));
+ await p.click('#add-swap');
+ await until(p,()=>__smInk.state().models.includes('objects'),null,60000);
+ assert.equal(hits['/mark/fx-swap.js'],1);assert.ok(hits[MODEL]>=1);
+ assert.deepEqual([...(await state(p)).models].sort(),['hands','objects']);
+ await until(p,()=>__smInk.state().swap.runs>2,null,30000);
+ const fetchedModel=hits[MODEL],runs=(await state(p)).swap.runs;
+ const redNoApple=await p.evaluate(()=>red());
+ await p.evaluate(async()=>{for(let i=0;i<14;i++){__smInk.swap([{x:.4,y:.3,w:.12,h:.3}]);await new Promise(r=>setTimeout(r,100));}});
+ const redApple=await p.evaluate(()=>red());await snap(p,'object_swap_apple.png');
+ assert.ok(redApple>redNoApple+4000,`an apple is drawn over the box: ${redApple} vs ${redNoApple}`);
+ await p.click('#off-swap');
+ await until(p,()=>!__smInk.state().models.includes('objects'),null,15000);
+ assert.deepEqual((await state(p)).models,['hands'],'the object detector is freed, the hand model stays for ink');
+ await p.waitForTimeout(1200);assert.ok((await p.evaluate(()=>red()))<redApple-3000,'the apple is gone when Object swap is off');
+ await p.click('#off-ink');await until(p,()=>__smInk.state().tracker==='idle',null,10000);
+ await p.click('#add-swap');
+ await until(p,()=>__smInk.state().tracker==='ready'&&__smInk.state().models.includes('objects')&&!__smInk.state().models.includes('hands'),null,60000);
+ assert.equal(hits[MODEL],fetchedModel+1,'the model is fetched again from cache only when switched on again, one request');
+ await p.click('#off-swap');
+ await p.waitForFunction(()=>!document.querySelector('iframe[data-sm-ink]'),null,{timeout:10000});
+ await p.click('#add-ink');await until(p,()=>__smInk.state().tracker==='ready',null,40000);
+ ok('Object swap: model and code load only when it is added, the detector runs on the camera, an apple is drawn, the detector is freed when it is turned off and the tracker goes when nothing needs it',`${runs} detector runs, model fetched ${fetchedModel}x then ${hits[MODEL]}x, apple pixels ${redNoApple} -> ${redApple}`);
+
  // 6b. Close removes every effect; the next click brings them back.
  const pipesBefore=(await state(p)).pipes;
  await p.click('#close');

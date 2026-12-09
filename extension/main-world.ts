@@ -27,7 +27,7 @@ const pipes=new Set<Pipe>();
 const toContent=(msg:object)=>window.postMessage({ns:NS,...msg},location.origin);
 
 // Tracker link: the iframe is found by element, its origin comes from its own src, and every frame is checked for source window, origin and a token only this script and the iframe know.
-const link={state:'idle' as TrackerState,token:'',origin:'',frame:null as HTMLIFrameElement|null,inflight:0,lastSend:0,lastResult:0,sent:0,fps:0,ms:0,window:performance.now(),started:0,readyMs:0};
+const link={state:'idle' as TrackerState,token:'',origin:'',frame:null as HTMLIFrameElement|null,inflight:0,lastSend:0,lastResult:0,sent:0,fps:0,ms:0,models:[] as string[],window:performance.now(),started:0,readyMs:0};
 const randomToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 function setState(state:TrackerState){if(link.state!==state){link.state=state;if(state==='failed')ctl?.reset(performance.now());publish();}}
 let trackerRun=0;
@@ -43,11 +43,12 @@ function startTracker(){
 function stopTracker(){
  if(link.state==='idle')return;
  trackerRun++;toContent({t:'drop-tracker'});
- Object.assign(link,{state:'idle',token:'',origin:'',frame:null,inflight:0,sent:0,fps:0,ms:0});
+ Object.assign(link,{state:'idle',token:'',origin:'',frame:null,inflight:0,sent:0,fps:0,ms:0,models:[]});
  seg.state='idle';clearMask();publish();
 }
 const handsNeeded=()=>config.ink||config.teleport||config.visor;
-const trackerNeeded=()=>pipes.size>0&&(handsNeeded()||needMask());
+const objectsNeeded=()=>config.swap&&!objs.failed;
+const trackerNeeded=()=>pipes.size>0&&(handsNeeded()||needMask()||objectsNeeded());
 function syncTracker(){
  if(!__MARK__){startTracker();return;}
  if(trackerNeeded())startTracker();else stopTracker();
@@ -80,12 +81,22 @@ window.addEventListener('message',e=>{
   if(now-link.window>=1000){link.fps=link.sent*1000/(now-link.window);link.sent=0;link.window=now;publish();}
   if(typeof d.segMs==='number'&&d.segMs>0)seg.ms=seg.ms*.8+d.segMs*.2;
   if(d.mask&&!synthetic&&needMask()){seg.state='ok';setMask(new Uint8Array(d.mask),d.mw,d.mh);}
+  link.models=d.models??[];
+  if(d.boxes)objs.runs++;
+  if(objectsNeeded()&&objs.tracker)objs.tracker.update(d.boxes??null,d.landmarks??[],now,typeof d.at==='number'?d.at:now,aspect);
   if(!synthetic)handle(d.landmarks??[],d.worldLandmarks??[],d.handedness??[]);
  }
  else if(d.t==='seg-error'){segFailed();}
+ else if(d.t==='objects-error'){objs.failed=true;failedMods.add('object model');publish();}
 });
 window.addEventListener('message',e=>{if(e.source===window&&e.data?.ns===NS&&e.data.t==='tracker-added'&&link.state==='loading'){link.frame=findFrame();if(testing&&(window as any).__smInkTest?.dropTracker)link.frame?.remove();}});
 
+const objs={tracker:null as InstanceType<NonNullable<typeof fx.swap>['ObjectTracker']>|null,failed:false,runs:0};
+/** Apples over the smoothed boxes, in output coordinates (mirrored with the camera when the lightboard is on). */
+function objectFx(c:CanvasRenderingContext2D,w:number,h:number,now:number){
+ if(!config.swap||!objs.tracker||!fx.swap)return;
+ for(const t of objs.tracker.get(now))fx.swap.drawApple(c,{x:(mirrored()?1-t.x-t.w:t.x)*w,y:t.y*h,w:t.w*w,h:t.h*h},t.alpha);
+}
 let prevBackground:Background='off';
 /** What is drawn: screen mode shows the previous background until a share is actually playing. */
 const effective=():Background=>{const b=config.background==='screen'&&!share?.live?prevBackground:config.background;return (b==='slides'||b==='screen')&&!fx.bg?'off':b;};
@@ -278,13 +289,14 @@ function setMask(bytes:Uint8Array,mw:number,mh:number){
  maskCanvas.getContext('2d')!.putImageData(maskImage,0,0);seg.count++;
 }
 const mirrored=()=>config.lightboard&&(!__MARK__||effects());
-const effects=()=>config.ink||config.teleport||config.visor||config.cloak||config.background!=='off';
+const effects=()=>config.ink||config.teleport||config.visor||config.cloak||config.swap||config.background!=='off';
 const wanted=():FxName[]=>{
  const w:FxName[]=[];
  if(handsNeeded())w.push('hands');
  if(config.visor)w.push('visor');
  if(config.cloak)w.push('cloak');
  if(config.background==='slides'||config.background==='screen')w.push('bg');
+ if(config.swap)w.push('swap');
  return w;
 };
 const asked=new Set<FxName>();
@@ -301,6 +313,7 @@ function adopt(){
  }
  if(fx.visor&&H&&!track){track=new fx.visor.HeadTrack();vtrigger=new H.TeleportTrigger(fx.visor.VISOR_GRACE_MS);}
  if(fx.cloak&&!light)light=new fx.cloak.LightWatch();
+ if(fx.swap&&!objs.tracker)objs.tracker=new fx.swap.ObjectTracker();
  if(fx.bg&&!share){share=new fx.bg.Share(mixer);pill=new fx.bg.Pill();wireShare();}
 }
 let lastPublished='',configSeen=false;
@@ -310,7 +323,7 @@ function publish(){
 }
 function applyConfig(next:InkConfig){
  rawConfig=next;
- applyNow(suspended?{...next,ink:false,teleport:false,visor:false,cloak:false,background:'off'}:next);
+ applyNow(suspended?{...next,ink:false,teleport:false,visor:false,cloak:false,swap:false,background:'off'}:next);
 }
 function applyNow(next:InkConfig){
  const now=performance.now(),was=mirrored(),slide=config.slide,merged={...DEFAULT_CONFIG,...next};remember(merged.background);config=merged;
@@ -320,6 +333,7 @@ function applyNow(next:InkConfig){
  mixer.configure(config.videoVolume,config.duck,config.presenter==='in',config.hear);
  if(!config.teleport)resetTeleport();
  if(!config.visor)resetVisor();
+ if(!config.swap){objs.tracker?.reset();objs.failed=false;failedMods.delete('object model');}
  if(!config.cloak)for(const p of pipes)p.cloak?.abort();
  if(toggleSeen===null)toggleSeen=config.visorToggle;else if(config.visorToggle!==toggleSeen){toggleSeen=config.visorToggle;toggleVisorByHand(performance.now());}
  if(capSeen===null)capSeen=config.cloakCapture;else if(config.cloakCapture!==capSeen){capSeen=config.cloakCapture;if(config.cloak)startCapture();}
@@ -350,6 +364,7 @@ function drawFrame(p:Pipe){
  else if(maskCanvas&&!noComposite&&(bg!=='off'||teleporting(now)||sceneOn()))composite(p,w,h);
  else{camera(ctx,p.view,w,h);if(sceneOn()&&!maskCanvas)visorFx(ctx,w,h,now);}
  if(config.cloak){p.cloak?.overlay(ctx,w,h,now);p.cloak?.pickOverlay(ctx,w,h,now);light?.overlay(ctx,w,h);}
+ objectFx(ctx,w,h,now);
  visorHud(ctx,w,h);
  if(!config.ink||!H)return;
  board.prune(now);
@@ -489,14 +504,14 @@ window.addEventListener('keydown',e=>{
 let feeder:Pipe|null=null;
 function feed(p:Pipe){
  const now=performance.now();
- if((!handsNeeded()&&!needMask())||link.state!=='ready'||synthetic||p!==feeder||!link.frame?.contentWindow||p.video.readyState<2)return;
+ if((!handsNeeded()&&!needMask()&&!objectsNeeded())||link.state!=='ready'||synthetic||p!==feeder||!link.frame?.contentWindow||p.video.readyState<2)return;
  if(link.inflight&&now-link.inflight<STALL_MS)return;
  if(link.inflight&&now-link.lastResult>STALL_MS){setState('failed');return;}
  if(now-link.lastSend<SEND_MS)return;
  link.lastSend=now;link.inflight=now;link.sent++;
  const segment=needMask()&&seg.state!=='failed'?(testing&&(window as any).__smInkTest?.failSegmenter?'fail':link.sent%(ctl?.cursor?.drawing?4:2)===0):false;aspect=p.video.videoWidth/p.video.videoHeight;
  createImageBitmap(p.video,{resizeWidth:FRAME_W,resizeHeight:Math.max(1,Math.round(FRAME_W/aspect)),resizeQuality:'low'}).then(
-  bitmap=>{try{link.frame!.contentWindow!.postMessage({ns:NS,t:'frame',token:link.token,bitmap,segment,hands:handsNeeded(),want:needMask()},link.origin,[bitmap]);}catch{bitmap.close();link.inflight=0;}},
+  bitmap=>{try{link.frame!.contentWindow!.postMessage({ns:NS,t:'frame',token:link.token,bitmap,segment,hands:handsNeeded(),want:needMask(),objects:objectsNeeded(),at:now},link.origin,[bitmap]);}catch{bitmap.close();link.inflight=0;}},
   ()=>{link.inflight=0;});
 }
 // The call page mirrors its preview of our track, which would undo the lightboard flip, so those elements get a counter flip composed on top of whatever transform they already have.
@@ -583,6 +598,7 @@ if(testing)(window as any).__smInk={
  share:(stream:MediaStream|null)=>{if(stream)share?.use(stream);else share?.stop();},
  pill:()=>document.querySelector('[data-sm-ink-pill]')!==null,
  live:()=>{synthetic=false;},
+ swap:(boxes:{x:number;y:number;w:number;h:number}[])=>{const now=performance.now();objs.tracker?.update(boxes,[],now,now,aspect);},
  debug:()=>({at:dbg.at,aspect:dbg.aspect,hands:dbg.hands,box:vis.latest,track:track?.get(),mask:maskImage&&maskCanvas?{w:maskCanvas.width,h:maskCanvas.height,a:Array.from({length:maskCanvas.width*maskCanvas.height},(_,i)=>maskImage!.data[i*4+3])}:null,seg:seg.state,tracker:link.state}),
- state:()=>({view:{...view.current(performance.now())},strokes:board?.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl?.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share?.live,label:share?.label,file:share?.isFile,playing:share?.playing,time:share?.video?.currentTime??0,duration:share?.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{manual,progress:vinfo.progress,reads:vinfo.hands.map(x=>x.read.kind??x.read.why),on:vis.on,place:vis.place,box:track?.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent,cloak:{status:cloakState(),pick:feeder?.cloak?.pickInfo(performance.now(),config.cloakColour),light:light?.state,ms:feeder?.cloak?.ms??0,room:!!feeder?.cloak?.hasRoom}}),
+ state:()=>({view:{...view.current(performance.now())},strokes:board?.strokes.map(s=>({n:s.points.length,first:s.points[0],last:s.points[s.points.length-1],colour:s.colour,finishedAt:s.finishedAt})),cursor:ctl?.cursor,chip,seg:{...seg},hasMask:!!maskCanvas,flipped:flipped.size,share:{live:share?.live,label:share?.label,file:share?.isFile,playing:share?.playing,time:share?.video?.currentTime??0,duration:share?.video?.duration??0,hint:[...pipes].map(p=>p.out.contentHint)},prevBackground,effective:effective(),tracker:link.state,models:link.models,swap:{runs:objs.runs,failed:objs.failed,drawn:objs.tracker?.get(performance.now()).length??0},readyMs:link.readyMs,fps:link.fps,ms:link.ms,config,audio:mixer.state(),presenter:presenterAmount(performance.now()),visor:{manual,progress:vinfo.progress,reads:vinfo.hands.map(x=>x.read.kind??x.read.why),on:vis.on,place:vis.place,box:track?.get(),k:vis.k,scene:vis.bmp?'custom':'builtin',active:sceneOn(),since:performance.now()-vis.at,voice:vis.voice,audio:!!vis.audio},teleport:{gone:tele.gone,screen:tele.screen,since:performance.now()-tele.at,plate:[...pipes].some(p=>!!p.plate)},pipes:pipes.size,sent:link.sent,cloak:{status:cloakState(),pick:feeder?.cloak?.pickInfo(performance.now(),config.cloakColour),light:light?.state,ms:feeder?.cloak?.ms??0,room:!!feeder?.cloak?.hasRoom}}),
 };
