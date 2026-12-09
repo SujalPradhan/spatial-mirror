@@ -1,8 +1,10 @@
 export interface Box {x:number;y:number;w:number;h:number}
 export interface Pt {x:number;y:number}
 export interface Drawn extends Box {id:number;alpha:number;hand:boolean}
-export const OBJECT_FADE_MS=150,OBJECT_MISSES=2.5,OBJECT_HOLD_MIN_MS=250,APPLE_FIT=1.12,APPLE_BODY=.933;
-const FC_MIN=1.5,FC_BETA=20,DEADBAND=.01,VEL_DEADBAND=.04,VEL_LEAK=.6,GATE=.35,GAIN_OUT=.1,GAIN_HAND_SCALE=.5,GAIN_HAND_SHIFT=.5,GAIN_SIZE=.2,GAIN_VEL=.6,EASE_FREE_MS=60,EASE_HAND_MS=170,SIZE_MS=160,COAST_MS=250,HAND_STALE_MS=250,HAND_GRACE_MS=150,MAX_AGE_MS=250,MAX_SPEED=.0015;
+export const OBJECT_FADE_MS=150,OBJECT_MISSES=5,OBJECT_HOLD_MIN_MS=700,OBJECT_CONFIRM=2,APPLE_FIT=1.12,APPLE_BODY=.933;
+const FC_MIN=1.5,FC_BETA=20,DEADBAND=.01,VEL_DEADBAND=.04,VEL_LEAK=.6,GATE=.35,GAIN_OUT=.1,GAIN_HAND_SCALE=.5,GAIN_HAND_SHIFT=.5,GAIN_SIZE=.15,GAIN_VEL=.6,EASE_FREE_MS=60,EASE_HAND_MS=170,SIZE_MS=300,COAST_MS=250,HAND_STALE_MS=250,HAND_GRACE_MS=150,MAX_AGE_MS=250,MAX_SPEED=.0015;
+const SIZE_WINDOW=5;
+const median=(a:number[])=>[...a].sort((x,y)=>x-y)[a.length>>1];
 const PALM=[0,1,5,9,13,17,4,8,12,16,20];
 
 /** Palm and fingertip centroid of one hand. */
@@ -21,7 +23,7 @@ const soft=(v:number,db:number)=>Math.sign(v)*Math.max(0,Math.abs(v)-db);
 interface Track {
  id:number;x:number;y:number;w:number;h:number;vx:number;vy:number;
  ex:number;ey:number;evx:number;evy:number;sw:number;sh:number;
- seen:number;alpha:number;rx:number;ry:number;cand:Pt|null;z:Pt&{at:number}|null;hand:Pt&{at:number}|null;anchor:{b:Pt;h:Pt}|null;
+ seen:number;alpha:number;hits:number;sizes:Pt[];rx:number;ry:number;cand:Pt|null;z:Pt&{at:number}|null;hand:Pt&{at:number}|null;anchor:{b:Pt;h:Pt}|null;
 }
 
 /**
@@ -69,7 +71,7 @@ export class ObjectTracker {
    let best=-1,bd=Infinity;
    free.forEach((t,i)=>{const d=dist(back(t),r.z);if(d<bd){bd=d;best=i;}});
    if(best>=0)pairs.push({t:free.splice(best,1)[0],...r});
-   else this.tracks.push({id:this.next++,x:r.z.x,y:r.z.y,w:r.b.w,h:r.b.h,vx:0,vy:0,ex:0,ey:0,evx:0,evy:0,sw:r.b.w,sh:r.b.h,seen:now,alpha:0,rx:0,ry:0,cand:null,z:{...r.z,at},hand:null,anchor:null});
+   else this.tracks.push({id:this.next++,x:r.z.x,y:r.z.y,w:r.b.w,h:r.b.h,vx:0,vy:0,ex:0,ey:0,evx:0,evy:0,sw:r.b.w,sh:r.b.h,seen:now,alpha:0,hits:1,sizes:[{x:r.b.w,y:r.b.h}],rx:0,ry:0,cand:null,z:{...r.z,at},hand:null,anchor:null});
   }
   for(const {t,b,z} of pairs){
    const c=handed.get(t),p=back(t),sp=span(t);
@@ -92,7 +94,8 @@ export class ObjectTracker {
    t.z={...z,at};
    const f=fuse(t,{x:p.x+rx,y:p.y+ry},c?k*GAIN_HAND_SCALE:k);
    t.anchor=c?{b:f,h:c}:null;
-   t.w+=(b.w-t.w)*GAIN_SIZE;t.h+=(b.h-t.h)*GAIN_SIZE;
+   t.hits++;t.sizes.push({x:b.w,y:b.h});if(t.sizes.length>SIZE_WINDOW)t.sizes.shift();
+   t.w+=(median(t.sizes.map(q=>q.x))-t.w)*GAIN_SIZE;t.h+=(median(t.sizes.map(q=>q.y))-t.h)*GAIN_SIZE;
   }
  }
  private hold(){return Math.max(OBJECT_HOLD_MIN_MS,OBJECT_MISSES*this.interval);}
@@ -106,7 +109,7 @@ export class ObjectTracker {
    const ease=t.hand&&now-t.hand.at<HAND_GRACE_MS?EASE_HAND_MS:EASE_FREE_MS;
    [t.ex,t.evx]=damp(t.ex,t.evx,ease/1000,dt/1000);[t.ey,t.evy]=damp(t.ey,t.evy,ease/1000,dt/1000);
    const g=1-Math.exp(-dt/SIZE_MS);t.sw+=(t.w-t.sw)*g;t.sh+=(t.h-t.sh)*g;
-   t.alpha=clamp(t.alpha+(now-t.seen<=hold?dt:-dt)/OBJECT_FADE_MS,0,1);
+   t.alpha=clamp(t.alpha+(now-t.seen<=hold&&t.hits>=OBJECT_CONFIRM?dt:-dt)/OBJECT_FADE_MS,0,1);
   }
   this.tracks=this.tracks.filter(t=>t.alpha>0||now-t.seen<=hold);
  }

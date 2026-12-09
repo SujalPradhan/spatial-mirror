@@ -99,17 +99,48 @@ test('hold, then fade: no flicker on a single miss, gone shortly after the hold'
  tr.update([],[],1200,1200-LATENCY,ASPECT);assert.equal(tr.get(1200)[0].alpha,1);
  let t=1200;let hold=0;
  for(;t<2200;t+=33){const g=tr.get(t)[0];if(!g||g.alpha<1)break;hold=t-1000;}
- assert.ok(hold>=200&&hold<=500,`held ${hold} ms`);
+ assert.ok(hold>=600&&hold<=800,`held ${hold} ms`);
  let end=t;for(;t<3000;t+=33){if(!tr.get(t).length){end=t;break;}}
  assert.ok(end-(1000+hold)<=OBJECT_FADE_MS+70,`faded in ${end-1000-hold} ms`);
  assert.equal(tr.get(5000).length,0);
 });
 
-test('fades in over the fade time on the first lock', () => {
+test('fades in over the fade time once the second detection confirms the lock', () => {
  const tr=new ObjectTracker();tr.update([box(.4,.5)],[],0,-LATENCY,ASPECT);
- const a:number[]=[];for(let t=0;t<=300;t+=1000/30)a.push(tr.get(t).length?tr.get(t)[0].alpha:0);
+ assert.equal(tr.get(0).length,0);assert.equal(tr.get(60).length,0);
+ tr.update([box(.4,.5)],[],100,100-LATENCY,ASPECT);
+ const a:number[]=[];for(let t=100;t<=400;t+=1000/30)a.push(tr.get(t).length?tr.get(t)[0].alpha:0);
  assert.equal(a[0],0);assert.ok(a[2]>0&&a[2]<1);
  const full=a.findIndex(v=>v>=1)*1000/30;assert.ok(full>=OBJECT_FADE_MS-40&&full<=OBJECT_FADE_MS+70,`full at ${full}`);
+});
+
+test('a detection seen once is never drawn', () => {
+ const tr=new ObjectTracker();let drawn=0;
+ for(let t=0;t<=3000;t+=33){
+  if(t===300)tr.update([box(.4,.5)],[],t,t-LATENCY,ASPECT);else if(t%100<33)tr.update([],[],t,t-LATENCY,ASPECT);
+  drawn+=tr.get(t).length;
+ }
+ assert.equal(drawn,0);
+});
+
+test('four missed detections in a row never dim or move the box', () => {
+ for(const every of [100,160]){
+  const tr=new ObjectTracker();let t=0;
+  for(;t<=1500;t+=every)tr.update([box(.4,.5)],[],t,t-LATENCY,ASPECT);
+  const start=t;let min=1,moved=0;
+  for(;t<start+4*every;t+=33){if(t%every<33)tr.update([],[],t,t-LATENCY,ASPECT);const g=tr.get(t)[0];min=Math.min(min,g?.alpha??0);if(g)moved=Math.max(moved,Math.abs(centre(g).x-.4));}
+  assert.equal(min,1,`every ${every}`);assert.ok(moved<.01,`moved ${moved}`);
+  tr.update([box(.4,.5)],[],t,t-LATENCY,ASPECT);assert.equal(tr.get(t)[0].alpha,1);
+ }
+});
+
+test('box size noise of 20% is drawn within 12% of the true size when single boxes are off by 20%', () => {
+ seed=5;const tr=new ObjectTracker();let worst=0;
+ for(let t=0;t<=6000;t+=33){
+  if(t%100<33)tr.update([box(.4,.5,W*(1+rnd()*.4),H*(1+rnd()*.4))],[],t,t-LATENCY,ASPECT);
+  const g=tr.get(t)[0];if(g&&t>1500)worst=Math.max(worst,Math.abs(g.w/W-1),Math.abs(g.h/H-1));
+ }
+ assert.ok(worst<.12,`size off by ${worst}`);
 });
 
 test('the hold follows the detection rate', () => {
