@@ -20,6 +20,7 @@ const SCENARIOS=[
  ['none',{}],['ink',{ink:true}],['teleport',{teleport:true}],['visor',{visor:true}],['cloak',{cloak:true}],['blur',{background:'blur'}],['slides',{background:'slides'}],
  ['ink + blur',{ink:true,background:'blur'}],['ink + visor',{ink:true,visor:true}],['ink + cloak',{ink:true,cloak:true}],
  ['all five',{ink:true,teleport:true,visor:true,cloak:true,background:'blur'}],
+ ['object swap',{swap:true}],['ink + object swap',{ink:true,swap:true}],
 ].filter(([n])=>!process.env.BENCH_ONLY||process.env.BENCH_ONLY.split(',').includes(n));
 
 const call=`<!doctype html><meta charset=utf-8><title>bench call</title><main><video id=v muted playsinline width=480></video></main>
@@ -74,7 +75,7 @@ async function measure(mode,name,config){
   await page.waitForFunction(()=>!!document.querySelector('[data-sm-ink-panel]')&&typeof __smInk==='object',null,{timeout:20000});
   const before=served;
   await page.evaluate(()=>go());
-  const wantTracker=Boolean(config.ink||config.teleport||config.visor||config.cloak||(config.background&&config.background!=='off'));
+  const wantTracker=Boolean(config.ink||config.teleport||config.visor||config.cloak||config.swap||(config.background&&config.background!=='off'));
   if(wantTracker)await page.waitForFunction(()=>__smInk.state().tracker==='ready',null,{timeout:60000});
   await page.waitForTimeout(WARM*1000);
   const cdp=await context.newCDPSession(page);await cdp.send('Performance.enable');
